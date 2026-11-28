@@ -17,17 +17,40 @@ MIN_VALIDATION_SAMPLES = 60
 MIN_BASELINE_IMPROVEMENT = 0.05
 
 
+def _positive(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 and math.isfinite(number) else None
+
+
 def _ordered_closes(bars: list[dict[str, Any]]) -> list[tuple[str, float]]:
-    by_date: dict[str, float] = {}
+    """Date-ordered closes for modelling.
+
+    Returns the split- and dividend-adjusted close when EVERY bar has one, so returns
+    are not distorted by corporate actions. If any bar lacks it, the raw close is used
+    for the whole series, never a mix of the two bases.
+    """
+    adjusted: dict[str, float] = {}
+    raw: dict[str, float] = {}
+    all_adjusted = True
     for row in bars:
         try:
             trading_date = str(row["trading_date"])[:10]
-            close = float(row["close"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError):
             continue
-        if close > 0 and math.isfinite(close):
-            by_date[trading_date] = close
-    return sorted(by_date.items())
+        close = _positive(row.get("close"))
+        if close is None:
+            continue
+        raw[trading_date] = close
+        adj = _positive(row.get("adj_close"))
+        if adj is None:
+            all_adjusted = False
+        else:
+            adjusted[trading_date] = adj
+    chosen = adjusted if all_adjusted and adjusted else raw
+    return sorted(chosen.items())
 
 
 def evaluate_momentum_model(

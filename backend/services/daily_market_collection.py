@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 import logging
 import os
+import time as time_module
 from typing import Any, Iterable, Protocol
 
 import requests
@@ -17,6 +18,12 @@ SESSION_DATA_READY_IST = time(16, 0)
 # Weekdays a symbol's newest bar may trail the latest expected session before it is
 # reported stale. Two tolerates one exchange holiday without a holiday calendar.
 MAX_STALE_TRADING_DAYS = 2
+# The whole window is refetched and rewritten on every run. Adjusted prices change
+# retroactively at each dividend or split, so refreshing only the latest bars would
+# leave older stored rows on a different adjustment basis.
+DEFAULT_REFRESH_PERIOD = "10y"
+UPSERT_BATCH_SIZE = 1000
+MAX_HISTORY_READ_ROWS = 5000
 
 
 class StaleMarketHistoryError(RuntimeError):
@@ -129,20 +136,22 @@ class SupabaseDailyBarStore:
         return cls(supabase_url=supabase_url, secret_key=secret_key)
 
     def upsert(self, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        response = self.session.post(
-            f"{self.supabase_url}/rest/v1/market_daily_bars",
-            params={"on_conflict": "symbol,trading_date"},
-            headers={
-                "apikey": self.secret_key,
-                "Content-Type": "application/json",
-                "Prefer": "resolution=merge-duplicates,return=minimal",
-            },
-            json=rows,
-            timeout=20,
-        )
-        response.raise_for_status()
+        """Upsert in bounded batches. A 10-year, 50-symbol refresh is about 125,000 rows,
+        far too large for one request. Batches are idempotent, so a failed run can be
+        repeated safely; rows already written stay written."""
+        for start in range(0, len(rows), UPSERT_BATCH_SIZE):
+            response = self.session.post(
+                f"{self.supabase_url}/rest/v1/market_daily_bars",
+                params={"on_conflict": "symbol,trading_date"},
+                headers={
+                    "apikey": self.secret_key,
+                    "Content-Type": "application/json",
+                    "Prefer": "resolution=merge-duplicates,return=minimal",
+                },
+                json=rows[start : start + UPSERT_BATCH_SIZE],
+                timeout=30,
+            )
+            response.raise_for_status()
 
     def retention_report(self) -> dict[str, Any]:
         headers = {
@@ -219,11 +228,11 @@ class SupabaseDailyBarStore:
         normalized_symbol = normalize_symbol(symbol)
         if not normalized_symbol:
             raise ValueError("A valid symbol is required to read market history.")
-        bounded_limit = max(1, min(int(limit), 1000))
+        bounded_limit = max(1, min(int(limit), MAX_HISTORY_READ_ROWS))
         response = self.session.get(
             f"{self.supabase_url}/rest/v1/market_daily_bars",
             params={
-                "select": "symbol,trading_date,close",
+                "select": "symbol,trading_date,close,adj_close",
                 "symbol": f"eq.{normalized_symbol}",
                 "order": "trading_date.desc",
                 "limit": str(bounded_limit),
@@ -259,23 +268,29 @@ class DailyMarketCollector:
         market_data: ResilientMarketDataClient,
         store: DailyBarStore,
         symbols: list[str],
+        pause_seconds: float = 0.0,
         logger: logging.Logger | None = None,
     ):
         self.market_data = market_data
         self.store = store
         self.symbols = symbols
+        self.pause_seconds = max(0.0, pause_seconds)
         self.logger = logger or logging.getLogger("stocksense.daily_market_collection")
 
-    def collect(self, *, period: str = "1y") -> dict[str, int]:
+    def collect(self, *, period: str = DEFAULT_REFRESH_PERIOD) -> dict[str, int]:
         """Collect and upsert daily bars for every configured symbol.
 
-        Valid bars are always persisted. If any symbol yields no valid bars the
-        run raises ``PartialCollectionError`` after the upsert, so schedulers
-        and CLIs report failure instead of a success-shaped partial snapshot.
+        Each symbol is written as soon as it is fetched, so memory stays small and
+        one failing symbol cannot stop the others from being saved. If any symbol
+        yields no valid bars the run raises ``PartialCollectionError`` at the end,
+        so schedulers and CLIs report failure instead of a success-shaped partial
+        snapshot.
         """
-        collected: list[dict[str, Any]] = []
+        bars_upserted = 0
         failures: list[dict[str, str]] = []
-        for raw_symbol in self.symbols:
+        for index, raw_symbol in enumerate(self.symbols):
+            if index and self.pause_seconds > 0:
+                time_module.sleep(self.pause_seconds)
             symbol = normalize_symbol(raw_symbol)
             if not symbol:
                 failures.append({"symbol": str(raw_symbol), "error_code": "INVALID_SYMBOL"})
@@ -296,16 +311,16 @@ class DailyMarketCollector:
                     response.error_code,
                 )
                 continue
-            collected.extend(bars)
+            self.store.upsert(bars)
+            bars_upserted += len(bars)
 
-        if not collected:
+        if not bars_upserted:
             raise RuntimeError("Daily market collection returned no valid live bars.")
 
-        self.store.upsert(collected)
         result = {
             "symbols_requested": len(self.symbols),
             "symbols_failed": len(failures),
-            "bars_upserted": len(collected),
+            "bars_upserted": bars_upserted,
         }
         if failures:
             raise PartialCollectionError(result=result, failures=failures)
@@ -349,12 +364,23 @@ def _daily_bar_rows(symbol: str, response: ProviderResponse) -> list[dict[str, A
                 "high": high_price,
                 "low": low_price,
                 "close": close_price,
+                # Always present so every row in a batch has the same keys; null when the
+                # provider has no adjusted series (only yfinance supplies one).
+                "adj_close": _positive_float_or_none(item.get("adj_close")),
                 "volume": volume,
                 "provider": response.provider,
                 "fetched_at": response.fetched_at,
             }
         )
     return rows
+
+
+def _positive_float_or_none(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 and number == number and number != float("inf") else None
 
 
 def _parse_trading_date(value: str) -> date:

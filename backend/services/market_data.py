@@ -582,12 +582,15 @@ class YFinanceMarketDataProvider:
         if columns is None:
             return ProviderResponse.unavailable(self.name, error_code="MALFORMED_RESPONSE", data=[])
         column_map: dict[str, Any] = {}
+        adj_close_column: Any = None
         for column in columns:
             parts = column if isinstance(column, tuple) else (column,)
             for part in parts:
                 field_name = str(part).strip().lower()
                 if field_name in required:
                     column_map.setdefault(field_name, column)
+                elif field_name == "adj close" and adj_close_column is None:
+                    adj_close_column = column
         if not required.issubset(column_map):
             return ProviderResponse.unavailable(self.name, error_code="MALFORMED_RESPONSE", data=[])
         rows = []
@@ -620,7 +623,16 @@ class YFinanceMarketDataProvider:
                 or values["volume"] < 0
             ):
                 continue
-            rows.append({"timestamp": timestamp_value, **values})
+            bar = {"timestamp": timestamp_value, **values}
+            if adj_close_column is not None:
+                # Split- and dividend-adjusted close; omitted when Yahoo gave no usable value.
+                try:
+                    adj_close = float(row.get(adj_close_column))
+                except (TypeError, ValueError):
+                    adj_close = float("nan")
+                if math.isfinite(adj_close) and adj_close > 0:
+                    bar["adj_close"] = adj_close
+            rows.append(bar)
         if not rows:
             return ProviderResponse.unavailable(self.name, error_code="MALFORMED_RESPONSE", data=[])
         return ProviderResponse.live(self.name, {"symbol": normalize_symbol(symbol), "prices": rows})
@@ -658,7 +670,10 @@ class YFinanceMarketDataProvider:
         for candidate in _history_exchange_candidates(symbol, default_exchange=self.default_exchange):
             try:
                 ticker = yf.Ticker(candidate)
-                frame = ticker.history(period=period, interval=interval)
+                # auto_adjust=False returns as-traded prices (split-adjusted by Yahoo) plus a
+                # separate "Adj Close". The default silently rewrites every price on each
+                # dividend, which corrupted stored history at the refresh-window boundary.
+                frame = ticker.history(period=period, interval=interval, auto_adjust=False)
                 response = self._history_payload_from_frame(symbol, frame, max_rows=max_rows)
                 if response.state == "live":
                     currency = self._history_currency(ticker, candidate)

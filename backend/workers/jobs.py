@@ -70,7 +70,7 @@ def build_default_registry() -> JobRegistry:
             JobDefinition(
                 name="daily_market_snapshot",
                 interval_seconds=86400,
-                timeout_seconds=300,
+                timeout_seconds=1500,
                 max_retries=1,
                 run=collect_daily_market_snapshot,
             ),
@@ -122,6 +122,10 @@ def refresh_market_snapshot(services: AppServices) -> dict[str, Any]:
     return {"providers": sorted(health.keys())}
 
 
+# Pause between provider calls so a 50-symbol, 10-year refresh stays polite to Yahoo.
+COLLECTION_PAUSE_SECONDS = 0.3
+
+
 def collect_daily_market_snapshot(services: AppServices) -> dict[str, Any]:
     store = services.system_cache.get("daily_bar_store")
     if store is None:
@@ -130,6 +134,7 @@ def collect_daily_market_snapshot(services: AppServices) -> dict[str, Any]:
         market_data=services.market_data,
         store=store,
         symbols=sorted(services.market.symbols),
+        pause_seconds=COLLECTION_PAUSE_SECONDS,
         logger=services.logger,
     )
     return collector.collect()

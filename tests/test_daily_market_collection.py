@@ -74,7 +74,7 @@ def test_daily_collector_persists_only_live_valid_bars():
 
     result = collector.collect()
 
-    assert market_data.requests == [("INFY", "1y", "1d", False)]
+    assert market_data.requests == [("INFY", "10y", "1d", False)]
     assert result == {"symbols_requested": 1, "symbols_failed": 0, "bars_upserted": 1}
     assert store.rows == [
         {
@@ -84,6 +84,7 @@ def test_daily_collector_persists_only_live_valid_bars():
             "high": 110.0,
             "low": 95.0,
             "close": 108.0,
+            "adj_close": None,
             "volume": 1234,
             "provider": "fixture",
             "fetched_at": "2026-11-25T10:00:00+00:00",
@@ -181,6 +182,12 @@ def test_daily_collector_partial_failure_persists_valid_bars_then_raises():
     assert "TCS=CURRENCY_MISMATCH" in str(raised.value)
 
 
+def _all_universe_symbols() -> list[str]:
+    from backend.domain.market.service import MarketUniverse
+
+    return sorted(MarketUniverse().symbols)
+
+
 def _universe_market_data(*, failing: dict[str, str]) -> PerSymbolMarketData:
     return PerSymbolMarketData(
         {
@@ -189,7 +196,7 @@ def _universe_market_data(*, failing: dict[str, str]) -> PerSymbolMarketData:
                 if symbol in failing
                 else _live_bar()
             )
-            for symbol in ("INFY", "RELIANCE", "SBIN", "TCS")
+            for symbol in _all_universe_symbols()
         }
     )
 
@@ -200,8 +207,9 @@ def _universe_market_data(*, failing: dict[str, str]) -> PerSymbolMarketData:
     ids=["partial-failure", "complete"],
 )
 def test_daily_snapshot_cli_exit_code_reflects_partial_failure(app_module, monkeypatch, capsys, failing, expected_exit):
-    from backend.workers import scheduler_cli
+    from backend.workers import jobs, scheduler_cli
 
+    monkeypatch.setattr(jobs, "COLLECTION_PAUSE_SECONDS", 0)
     services = app_module.services
     store = FakeStore()
     monkeypatch.setattr(services, "market_data", _universe_market_data(failing=failing))
@@ -217,7 +225,7 @@ def test_daily_snapshot_cli_exit_code_reflects_partial_failure(app_module, monke
 
     output = capsys.readouterr().out
     assert exit_code == expected_exit
-    assert {row["symbol"] for row in store.rows} == {"INFY", "RELIANCE", "SBIN", "TCS"} - set(failing)
+    assert {row["symbol"] for row in store.rows} == set(_all_universe_symbols()) - set(failing)
     if failing:
         assert "daily_market_snapshot: failed:" in output
         assert "TCS=EMPTY_RESPONSE" in output
@@ -460,7 +468,7 @@ def _stub_retention_report(monkeypatch, store):
 
 
 FRESH = {
-    symbol: ([{"trading_date": "2026-11-27"}], 496) for symbol in ("INFY", "RELIANCE", "SBIN", "TCS")
+    symbol: ([{"trading_date": "2026-11-27"}], 496) for symbol in _all_universe_symbols()
 }
 
 
@@ -502,7 +510,7 @@ def test_retention_report_job_fails_run_for_stale_or_missing_symbols(
     assert expected_text in output
     report = services.system_cache["retention_report"]
     assert report["automatic_deletion"] is False
-    assert set(report["symbols"]) == {"INFY", "RELIANCE", "SBIN", "TCS"}
+    assert set(report["symbols"]) == set(_all_universe_symbols())
     assert report["unhealthy_symbols"] == expected_unhealthy
     # Only reads happened (ReadOnlySession fails the test on any write or delete).
     assert all("market_daily_bars" in url for url, _ in session.calls)
@@ -531,8 +539,9 @@ def test_supabase_history_read_returns_oldest_first_and_bounds_rows():
         session=session,
     )
 
-    rows = store.read_history("infy.ns", limit=5000)
+    rows = store.read_history("infy.ns", limit=50000)
 
     assert [row["trading_date"] for row in rows] == ["2026-11-24", "2026-11-25"]
-    assert session.call[1]["params"]["limit"] == "1000"
+    assert session.call[1]["params"]["limit"] == "5000"
+    assert "adj_close" in session.call[1]["params"]["select"]
     assert session.call[1]["params"]["symbol"] == "eq.INFY"

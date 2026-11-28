@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from backend.domain.market.universe import default_universe_symbols
 from backend.services.market_data import ProviderResponse, ResilientMarketDataClient, normalize_symbol
 
 
@@ -16,14 +17,7 @@ class MarketUniverse:
     def __post_init__(self) -> None:
         if self.symbols:
             return
-        self.symbols.update(
-            {
-                "INFY": {"symbol": "INFY", "name": "Infosys", "exchange_symbols": ["INFY.NS"]},
-                "TCS": {"symbol": "TCS", "name": "Tata Consultancy Services", "exchange_symbols": ["TCS.NS"]},
-                "SBIN": {"symbol": "SBIN", "name": "State Bank of India", "exchange_symbols": ["SBIN.NS"]},
-                "RELIANCE": {"symbol": "RELIANCE", "name": "Reliance Industries", "exchange_symbols": ["RELIANCE.NS"]},
-            }
-        )
+        self.symbols.update(default_universe_symbols())
 
 
 class MarketService:

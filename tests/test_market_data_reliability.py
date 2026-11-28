@@ -134,7 +134,7 @@ def test_yfinance_history_parses_multiindex_timezone_aware_dataframe(monkeypatch
         def __init__(self, symbol):
             self.symbol = symbol
 
-        def history(self, *, period, interval):
+        def history(self, *, period, interval, **kwargs):
             calls.append((self.symbol, period, interval))
             return frame if self.symbol == "INFY.NS" else pd.DataFrame()
 
@@ -186,7 +186,7 @@ def test_yfinance_history_retries_bse_when_nse_lookup_raises(monkeypatch, caplog
         def __init__(self, symbol):
             self.symbol = symbol
 
-        def history(self, *, period, interval):
+        def history(self, *, period, interval, **kwargs):
             calls.append(self.symbol)
             if self.symbol == "INFY.NS":
                 raise RuntimeError("Authorization=unit-test-secret")
@@ -236,7 +236,7 @@ def test_yfinance_history_tries_bse_when_nse_returns_empty_frame(monkeypatch):
         def __init__(self, symbol):
             self.symbol = symbol
 
-        def history(self, *, period, interval):
+        def history(self, *, period, interval, **kwargs):
             calls.append(self.symbol)
             return EmptyFrame() if self.symbol == "RELIANCE.NS" else HistoryFrame()
 
@@ -267,7 +267,7 @@ def test_yfinance_history_never_falls_back_to_bare_ticker(monkeypatch):
         def __init__(self, symbol):
             self.symbol = symbol
 
-        def history(self, *, period, interval):
+        def history(self, *, period, interval, **kwargs):
             calls.append(self.symbol)
             return EmptyFrame()
 
@@ -314,7 +314,7 @@ def _currency_yfinance(currencies: dict[str, Any], calls: list[str]):
         def __init__(self, symbol):
             self.symbol = symbol
 
-        def history(self, *, period, interval):
+        def history(self, *, period, interval, **kwargs):
             calls.append(self.symbol)
             return _one_bar_frame()
 

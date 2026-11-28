@@ -135,16 +135,26 @@ Collect daily market history after the market closes:
 ```
 
 For production, use `.github/workflows/daily-market-snapshot.yml` to run the
-one-shot command after the relevant exchange closes. The job requests one year
-of daily bars for each configured market-universe symbol and upserts them by
-symbol/date, so retries do not create duplicate days. If any symbol yields no
-valid bars, the valid ones are still saved but the job exits non-zero and names
-the failed symbols. Run a 2-year backfill once before expecting forecasts:
+one-shot command after the relevant exchange closes. The tracked universe is 50
+large-cap NSE stocks (`backend/domain/market/universe.py`). Each run refetches
+the full 10-year daily history for every symbol and upserts it by symbol/date,
+so retries do not create duplicate days. The whole window is rewritten each time
+on purpose: adjusted prices change retroactively at every dividend, and
+refreshing only recent bars would leave older rows on a different basis. If any
+symbol yields no valid bars, the valid ones are still saved but the job exits
+non-zero and names the failed symbols.
+
+Each row stores the as-traded `close` and the dividend/split-adjusted
+`adj_close`. Models use `adj_close`; users see the as-traded price. Apply
+`supabase/migrations/20261129_market_daily_bars_adj_close.sql` **before**
+deploying the backend that writes it, then run the backfill once:
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.backfill_market_history --symbol INFY --symbol RELIANCE --symbol SBIN --symbol TCS --period 2y
+.\.venv\Scripts\python.exe -m scripts.check_universe          # read-only, no database
+.\.venv\Scripts\python.exe -m scripts.backfill_market_history --all-universe --period 10y
 ```
 Forecasts stay hidden until a symbol has at least 400 daily bars and passes the
-validation gate against a zero-return baseline.
+validation gate against a zero-return baseline. Storage is small: 50 symbols x
+10 years is about 125,000 rows, far inside the 500 MB Supabase free tier.
 
 ## Configuration
 

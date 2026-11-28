@@ -26,10 +26,10 @@ def main(argv: list[str] | None = None) -> int:
     symbol_options = parser.add_mutually_exclusive_group()
     symbol_options.add_argument("--symbol", action="append", help="Symbol to evaluate; repeat for more.")
     symbol_options.add_argument("--all-universe", action="store_true", help="Evaluate every configured market symbol.")
-    parser.add_argument("--limit", type=int, default=1000, help="Maximum recent daily bars to load (1-1000).")
+    parser.add_argument("--limit", type=int, default=3000, help="Maximum recent daily bars to load (1-5000).")
     args = parser.parse_args(argv)
-    if args.limit < 1 or args.limit > 1000:
-        parser.error("--limit must be between 1 and 1000.")
+    if args.limit < 1 or args.limit > 5000:
+        parser.error("--limit must be between 1 and 5000.")
 
     raw_symbols = list(MarketUniverse().symbols) if args.all_universe else args.symbol or []
     symbols = list(dict.fromkeys(filter(None, (normalize_symbol(item) for item in raw_symbols))))
