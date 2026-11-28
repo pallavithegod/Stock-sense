@@ -14,6 +14,7 @@ from backend.app.services import AppServices, RuntimeContext
 from backend.domain.dashboard import DashboardService
 from backend.domain.market import MarketService, MarketUniverse, normalize_symbol
 from backend.domain.predictions import PredictionQueryService
+from backend.domain.predictions.volatility import VolatilityForecastService
 from backend.domain.portfolio import PortfolioService, SQLitePortfolioRepository
 from backend.domain.portfolio.supabase_repository import SupabasePortfolioRepository
 from backend.domain.portfolio.service import PortfolioRepository
@@ -23,6 +24,7 @@ from backend.routes.health import create_health_blueprint
 from backend.services.market_data import build_market_data_client
 from backend.services.daily_market_collection import SupabaseDailyBarStore
 from backend.services.news_service import NewsService
+from backend.services.volatility_forecast_store import SupabaseVolatilityForecastStore
 from backend.services.observability import configure_logging, install_request_observability
 from backend.services.security import (
     mutation_guard_error,
@@ -76,6 +78,11 @@ def _build_services(settings: Settings) -> AppServices:
         ai_engine_state=ai_engine_state,
         market_history_store=market_history_store,
     )
+    volatility = VolatilityForecastService(
+        SupabaseVolatilityForecastStore(supabase_url=settings.supabase_url, secret_key=settings.supabase_secret_key)
+        if settings.require_auth
+        else None
+    )
     dashboard = DashboardService(market_service=market, portfolio_service=portfolio)
     runtime.cache_ttl = settings.cache_timeout
     system = SystemService(
@@ -103,6 +110,7 @@ def _build_services(settings: Settings) -> AppServices:
         runtime=runtime,
         logger=logger,
         ai_engine_state=ai_engine_state,
+        volatility=volatility,
     )
 
 

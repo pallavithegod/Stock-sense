@@ -387,12 +387,12 @@ def test_model_falls_back_to_close_for_legacy_rows_without_adj_close():
 # --- migration ----------------------------------------------------------------------
 
 
-def test_adj_close_migration_is_additive_idempotent_and_runs_last():
+def test_adj_close_migration_is_additive_idempotent_and_runs_after_the_fifo_guard():
     migrations = sorted(path.name for path in Path("supabase/migrations").glob("*.sql"))
     name = "20261129_market_daily_bars_adj_close.sql"
     sql = Path("supabase/migrations", name).read_text(encoding="utf-8").lower()
 
-    assert migrations.index(name) == len(migrations) - 1
+    assert migrations.index(name) == migrations.index("20261128_enforce_fifo_recorded_sells.sql") + 1
     assert "add column if not exists adj_close" in sql
     assert "adj_close is null or adj_close > 0" in sql
     for forbidden in ("drop ", "delete ", "truncate", "grant ", "revoke ", "disable row level security"):

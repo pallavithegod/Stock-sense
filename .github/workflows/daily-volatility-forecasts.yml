@@ -1,0 +1,45 @@
+name: Daily Volatility Forecasts
+
+# Runs after the market snapshot has refreshed the stored bars. Installs the training
+# extra (arch for GARCH); the Render web service never installs it.
+on:
+  workflow_run:
+    workflows: ['Daily Market Snapshot']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-volatility-forecasts
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    # Skip when the snapshot run was cancelled; run after success or failure, because a
+    # partial snapshot still leaves forecastable history and the API labels stale data.
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install backend with training extra
+        run: python -m pip install -e ".[train]"
+      - name: Publish forecasts and score matured ones
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python -m scripts.run_volatility_forecasts --out forecast-report.json
+      - name: Upload run report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: forecast-report
+          path: forecast-report.json
+          if-no-files-found: ignore
+          retention-days: 14

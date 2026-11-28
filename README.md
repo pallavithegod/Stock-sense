@@ -196,6 +196,37 @@ baselines (last-week realised volatility and RiskMetrics EWMA) using the QLIKE l
 `scripts/evaluate_volatility.py` also reports whether the "likely range" a forecast
 implies actually contains the outcome as often as it claims.
 
+Result of those tests: the pooled return-quantile models and 19 features add no
+demonstrable skill (no feature or model passes a multiple-testing-adjusted rank-IC
+threshold), so StockSense publishes **no direction, price target or buy/sell signal**.
+Only volatility beats its baselines, so that is what the product shows.
+
+### Volatility forecasts (published daily)
+
+The GitHub Actions workflow `daily-volatility-forecasts.yml` runs after the market snapshot:
+
+```powershell
+pip install ".[train]"
+python -m scripts.run_volatility_forecasts        # publish today's forecasts, then score matured ones
+```
+
+For every symbol it fits the EWMA + HAR-RV + GARCH ensemble on stored daily bars and writes
+the 5-day expected volatility and 80% / 90% return ranges to the `volatility_forecasts`
+table (apply `supabase/migrations/20261130_volatility_forecasts.sql` first). Range widths
+come from a rolling empirical calibration over the last 250 trading days. Once five later
+bars exist, the job scores each forecast (did the range contain the outcome, and QLIKE
+against the EWMA and naive baselines). The Render service only reads the table:
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/forecasts/volatility` | Latest forecasts for all symbols |
+| `GET /api/v1/forecasts/volatility/<symbol>` | Latest forecast plus recent history with outcomes |
+| `GET /api/v1/forecasts/volatility/scorecard` | Live coverage and QLIKE of scored forecasts |
+
+Each payload has an explicit `status` (`ok`, `stale`, `no_data`, `unavailable`; the
+scorecard uses `available` or `insufficient_data` until 60 forecasts are scored).
+`unavailable` returns HTTP 503.
+
 Training-only libraries (scikit-learn, scipy, arch) live in the `train` extra
 (`pip install ".[train]"`), used by the scheduled GitHub Actions job. They are never
 installed on Render, and `tests/test_ml_isolation.py` fails if the web app imports one.

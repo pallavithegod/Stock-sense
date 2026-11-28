@@ -423,6 +423,34 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
         except ValueError as exc:
             return jsonify(error_payload(str(exc), code="VALIDATION_ERROR")), 400
 
+    def _forecast_response(payload: dict[str, Any]):
+        status = payload.get("status")
+        quality = {"ok": "stored_forecast", "stale": "stale", "available": "stored_forecast"}.get(str(status), "unavailable")
+        meta = provenance(
+            provider="stored_volatility_forecasts",
+            stale=status not in {"ok", "available"},
+            quality_status=quality,
+        )
+        response = jsonify(success_payload(payload, provenance_meta=meta))
+        if status == "unavailable":
+            response.status_code = 503
+        return response
+
+    @blueprint.get("/api/v1/forecasts/volatility")
+    def volatility_forecasts():
+        return _forecast_response(services.volatility.latest_payload())
+
+    @blueprint.get("/api/v1/forecasts/volatility/scorecard")
+    def volatility_scorecard():
+        return _forecast_response(services.volatility.scorecard_payload())
+
+    @blueprint.get("/api/v1/forecasts/volatility/<symbol>")
+    def volatility_forecast_symbol(symbol: str):
+        normalized = normalize_symbol(symbol)
+        if not normalized:
+            return jsonify(error_payload("A valid symbol is required.", code="VALIDATION_ERROR")), 400
+        return _forecast_response(services.volatility.symbol_payload(normalized))
+
     @blueprint.get("/api/v1/predictions")
     def predictions():
         rows = [_prediction_dto(row) for row in services.predictions.rows()]
