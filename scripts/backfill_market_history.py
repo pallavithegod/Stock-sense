@@ -11,6 +11,7 @@ from backend.services.daily_market_collection import (
     DailyMarketCollector,
     PartialCollectionError,
     SupabaseDailyBarStore,
+    SupabaseRequestError,
 )
 from backend.services.market_data import build_market_data_client, normalize_symbol
 
@@ -39,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
         result = collector.collect(period=args.period)
     except PartialCollectionError as exc:
         print(json.dumps({"period": args.period, **exc.result, "failures": exc.failures}, sort_keys=True))
+        return 1
+    except SupabaseRequestError as exc:
+        print(json.dumps({"period": args.period, "error": str(exc)}, sort_keys=True))
         return 1
     print(json.dumps({"period": args.period, **result}, sort_keys=True))
     return 0

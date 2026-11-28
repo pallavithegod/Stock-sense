@@ -26,6 +26,42 @@ UPSERT_BATCH_SIZE = 1000
 MAX_HISTORY_READ_ROWS = 5000
 
 
+class SupabaseRequestError(RuntimeError):
+    """A Supabase REST call failed. The message carries PostgREST's own error details.
+
+    ``requests`` raises a bare "400 Bad Request" and discards the response body, which
+    is where PostgREST explains the problem (missing column, constraint violation,
+    duplicate row in a batch). Only the error code, message, details and hint are
+    included; the URL, headers and keys never are.
+    """
+
+    def __init__(self, action: str, response: Any):
+        self.status_code = getattr(response, "status_code", None)
+        self.code = self.error_message = self.hint = None
+        detail = ""
+        try:
+            body = response.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict):
+            self.code = body.get("code")
+            self.error_message = body.get("message")
+            self.hint = body.get("hint")
+            parts = [f"{key}={body[key]}" for key in ("code", "message", "details", "hint") if body.get(key)]
+            detail = "; ".join(parts)
+        else:
+            detail = str(getattr(response, "text", "") or "")
+        detail = " ".join(detail.split())[:400]
+        super().__init__(f"Supabase {action} failed (HTTP {self.status_code}): {detail or 'no error body'}")
+
+
+def _raise_for_status(response: Any, action: str) -> None:
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        raise SupabaseRequestError(action, getattr(exc, "response", None) or response) from exc
+
+
 class StaleMarketHistoryError(RuntimeError):
     """A configured symbol has no stored bars or its newest bar is too old."""
 
@@ -151,7 +187,7 @@ class SupabaseDailyBarStore:
                 json=rows[start : start + UPSERT_BATCH_SIZE],
                 timeout=30,
             )
-            response.raise_for_status()
+            _raise_for_status(response, f"upsert of {len(rows[start : start + UPSERT_BATCH_SIZE])} rows")
 
     def retention_report(self) -> dict[str, Any]:
         headers = {
@@ -165,7 +201,7 @@ class SupabaseDailyBarStore:
             headers=headers,
             timeout=20,
         )
-        count_response.raise_for_status()
+        _raise_for_status(count_response, "row count read")
         content_range = count_response.headers.get("Content-Range", "")
         try:
             row_count = int(content_range.rsplit("/", 1)[1])
@@ -180,7 +216,7 @@ class SupabaseDailyBarStore:
             headers={"apikey": self.secret_key},
             timeout=20,
         )
-        newest_response.raise_for_status()
+        _raise_for_status(newest_response, "newest date read")
         newest_rows = newest_response.json()
         newest_date = newest_rows[0].get("trading_date") if newest_rows else None
         return {
@@ -209,7 +245,7 @@ class SupabaseDailyBarStore:
                 headers={"apikey": self.secret_key, "Prefer": "count=exact", "Range": "0-0"},
                 timeout=20,
             )
-            response.raise_for_status()
+            _raise_for_status(response, f"coverage read for {symbol}")
             content_range = response.headers.get("Content-Range", "")
             try:
                 row_count = int(content_range.rsplit("/", 1)[1])
@@ -240,7 +276,7 @@ class SupabaseDailyBarStore:
             headers={"apikey": self.secret_key},
             timeout=20,
         )
-        response.raise_for_status()
+        _raise_for_status(response, f"history read for {normalized_symbol}")
         rows = response.json()
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise RuntimeError("Supabase returned an invalid market-history response.")
@@ -311,7 +347,18 @@ class DailyMarketCollector:
                     response.error_code,
                 )
                 continue
-            self.store.upsert(bars)
+            try:
+                self.store.upsert(bars)
+            except Exception as exc:
+                # Systemic (missing column, bad credentials, schema mismatch): abort instead of
+                # fetching the remaining symbols only to fail the same way on each one.
+                self.logger.error(
+                    "daily_market_collection_store_write_failed symbol=%s symbols_written=%s error=%s",
+                    symbol,
+                    index,
+                    exc,
+                )
+                raise
             bars_upserted += len(bars)
 
         if not bars_upserted:
@@ -372,7 +419,11 @@ def _daily_bar_rows(symbol: str, response: ProviderResponse) -> list[dict[str, A
                 "fetched_at": response.fetched_at,
             }
         )
-    return rows
+    # A repeated trading date inside one upsert batch makes Postgres reject the whole
+    # batch ("ON CONFLICT DO UPDATE command cannot affect row a second time"). Providers
+    # occasionally repeat a date, so keep the last occurrence and return date order.
+    deduped = {row["trading_date"]: row for row in rows}
+    return [deduped[key] for key in sorted(deduped)]
 
 
 def _positive_float_or_none(value: Any) -> float | None:

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+import requests
 
 from backend.domain.market.service import MarketUniverse
 from backend.domain.market.universe import DEFAULT_UNIVERSE
@@ -14,6 +15,7 @@ from backend.services.daily_market_collection import (
     DailyMarketCollector,
     PartialCollectionError,
     SupabaseDailyBarStore,
+    SupabaseRequestError,
 )
 from backend.services.market_data import ProviderResponse, YFinanceMarketDataProvider
 from backend.services.validation import SYMBOL_RE
@@ -229,6 +231,132 @@ def test_supabase_store_splits_large_upserts_into_bounded_batches():
     store.upsert([])
 
     assert session.sizes == [UPSERT_BATCH_SIZE, UPSERT_BATCH_SIZE, 250]
+
+
+# --- Supabase failures explain themselves ----------------------------------------------
+
+
+class _FailingResponse:
+    def __init__(self, status_code, body=None, text=""):
+        self.status_code = status_code
+        self._body = body
+        self.text = text
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("not json")
+        return self._body
+
+    def raise_for_status(self):
+        raise requests.HTTPError(f"{self.status_code} Client Error", response=self)
+
+
+def _store_that_fails_with(response):
+    class Session:
+        def post(self, url, **kwargs):
+            return response
+
+        get = post
+
+    return SupabaseDailyBarStore(
+        supabase_url="https://secret-project-ref.supabase.co",
+        secret_key="sb_secret_must_never_leak",
+        session=Session(),
+    )
+
+
+def test_upsert_failure_reports_postgrest_error_without_leaking_url_or_key():
+    body = {
+        "code": "PGRST204",
+        "message": "Could not find the 'adj_close' column of 'market_daily_bars' in the schema cache",
+        "details": None,
+        "hint": None,
+    }
+    store = _store_that_fails_with(_FailingResponse(400, body))
+
+    with pytest.raises(SupabaseRequestError) as raised:
+        store.upsert([{"symbol": "AAA", "trading_date": "2026-01-01"}])
+
+    message = str(raised.value)
+    assert "HTTP 400" in message and "PGRST204" in message and "adj_close" in message
+    assert "upsert of 1 rows" in message
+    assert "secret-project-ref" not in message and "sb_secret_must_never_leak" not in message
+    assert raised.value.code == "PGRST204"
+    assert isinstance(raised.value.__cause__, requests.HTTPError)
+
+
+def test_non_json_error_bodies_are_trimmed_and_still_reported():
+    store = _store_that_fails_with(_FailingResponse(502, None, text="<html>" + "bad gateway " * 100 + "</html>"))
+
+    with pytest.raises(SupabaseRequestError) as raised:
+        store.read_history("INFY")
+
+    assert "HTTP 502" in str(raised.value)
+    assert "history read for INFY" in str(raised.value)
+    assert len(str(raised.value)) < 600
+
+
+# --- collector robustness ---------------------------------------------------------------
+
+
+def test_repeated_trading_dates_are_collapsed_keeping_the_last_value():
+    response = ProviderResponse.live(
+        "fixture",
+        {
+            "prices": [
+                {"timestamp": "2026-01-02", "open": 10, "high": 12, "low": 9, "close": 11, "volume": 1},
+                {"timestamp": "2026-01-01", "open": 10, "high": 12, "low": 9, "close": 10, "volume": 1},
+                {"timestamp": "2026-01-02", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
+            ]
+        },
+    )
+
+    rows = collection._daily_bar_rows("AAA", response)
+
+    assert [(row["trading_date"], row["close"], row["volume"]) for row in rows] == [
+        ("2026-01-01", 10.0, 1),
+        ("2026-01-02", 12.0, 2),
+    ]
+
+
+def test_store_write_failure_aborts_the_run_and_logs_the_symbol(caplog):
+    fetched: list[str] = []
+
+    class Market:
+        def history(self, symbol, *, period, interval, allow_stale=False):
+            fetched.append(symbol)
+            return _response(2, adj=True)
+
+    class BrokenStore:
+        def upsert(self, rows):
+            raise SupabaseRequestError("upsert", _FailingResponse(400, {"code": "42703", "message": "column missing"}))
+
+    collector = DailyMarketCollector(market_data=Market(), store=BrokenStore(), symbols=["AAA", "BBB", "CCC"])
+
+    with pytest.raises(SupabaseRequestError):
+        collector.collect()
+
+    assert fetched == ["AAA"], "a systemic write failure must not fetch the remaining symbols"
+    assert "daily_market_collection_store_write_failed symbol=AAA" in caplog.text
+
+
+def test_backfill_prints_the_supabase_error_and_exits_nonzero(monkeypatch, capsys):
+    from scripts import backfill_market_history
+
+    class FailingCollector:
+        def __init__(self, **kwargs):
+            pass
+
+        def collect(self, *, period):
+            raise SupabaseRequestError("upsert", _FailingResponse(400, {"code": "PGRST204", "message": "no column"}))
+
+    monkeypatch.setattr(backfill_market_history, "DailyMarketCollector", FailingCollector)
+    monkeypatch.setattr(backfill_market_history, "build_market_data_client", lambda **kwargs: object())
+    monkeypatch.setattr(backfill_market_history.SupabaseDailyBarStore, "from_env", classmethod(lambda cls: object()))
+
+    assert backfill_market_history.main(["--symbol", "INFY"]) == 1
+
+    assert "PGRST204" in json.loads(capsys.readouterr().out)["error"]
 
 
 # --- model input: one consistent price basis -----------------------------------------
