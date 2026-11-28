@@ -157,6 +157,11 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
 
     @blueprint.before_request
     def authenticate_private_requests():
+        # CORS preflights never carry credentials. Rejecting them breaks every
+        # cross-origin call that sends an Authorization header; the real request
+        # that follows is still authenticated below.
+        if request.method == "OPTIONS":
+            return None
         is_portfolio_request = request.path.startswith("/api/v1/portfolio")
         is_mutation = request.method in {"POST", "PUT", "PATCH", "DELETE"}
         authorization = request.headers.get("Authorization", "")
