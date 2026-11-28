@@ -38,6 +38,17 @@ dev = [
   "ruff==0.8.6",
 ]
 
+# Training-only libraries, used by the scheduled GitHub Actions training job:
+#   pip install ".[train]"
+# They are NOT runtime dependencies. The Render web service installs the base package
+# only (see Dockerfile), so none of these ship to the free 512 MB instance, and
+# tests/test_ml_isolation.py fails if web code ever imports them.
+train = [
+  "arch==9.0.0",
+  "scikit-learn==1.9.0",
+  "scipy==1.18.0",
+]
+
 [tool.setuptools.packages.find]
 include = ["backend*"]
 

@@ -156,6 +156,31 @@ Forecasts stay hidden until a symbol has at least 400 daily bars and passes the
 validation gate against a zero-return baseline. Storage is small: 50 symbols x
 10 years is about 125,000 rows, far inside the 500 MB Supabase free tier.
 
+### Forecast evaluation
+
+`backend/ml/evaluation.py` is the harness every model must pass before users see it
+(numpy only, safe to import anywhere):
+
+- expanding-window walk-forward folds, purged by the forecast horizon so no training
+  label reaches into the test period; `assert_causal` proves a model never peeks ahead;
+- baselines: persistence (tomorrow = today), drift, moving-average reversion, and the
+  original 20-day momentum rule;
+- Diebold-Mariano tests with an autocorrelation-robust variance (20 lags, calibrated by
+  simulation: with slow-moving forecasts a naive test rejects 20% of the time at a
+  nominal 5%), block-bootstrap intervals, and Benjamini-Hochberg correction across the
+  50 symbols;
+- a release gate requiring a material, significant, fold-consistent win over BOTH
+  persistence and drift.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward                 # live provider data, no database
+.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward --source supabase
+```
+
+Training-only libraries (scikit-learn, scipy, arch) live in the `train` extra
+(`pip install ".[train]"`), used by the scheduled GitHub Actions job. They are never
+installed on Render, and `tests/test_ml_isolation.py` fails if the web app imports one.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and adjust local values:
