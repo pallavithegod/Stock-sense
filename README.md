@@ -178,6 +178,18 @@ validation gate against a zero-return baseline. Storage is small: 50 symbols x
 .\.venv\Scripts\python.exe -m scripts.evaluate_volatility                   # volatility models + range calibration (needs ".[train]")
 ```
 
+Pooled return-quantile models (`backend/ml/panel.py`, `backend/ml/quantile.py`) train
+one model on all 50 stocks together (about 120,000 rows) to predict the 10th, 50th and
+90th percentile of the 5-day return as a multiple of EWMA volatility, using 19 causal
+features (returns, volatility, RSI, distance from moving averages, drawdown,
+cross-sectional ranks, market-wide state). The challengers (ridge and gradient
+boosting) must beat two feature-free baselines (plain volatility scaling, and
+volatility scaling with empirically measured tails) on date-averaged pinball loss:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_quantiles                    # needs ".[train]" for gradient boosting, or --no-gbm
+```
+
 Volatility forecasting (`backend/ml/volatility.py`) compares HAR-RV (a regression on
 daily, weekly and monthly realised volatility) and GARCH(1,1) against the industry
 baselines (last-week realised volatility and RiskMetrics EWMA) using the QLIKE loss.
