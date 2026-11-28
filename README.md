@@ -44,6 +44,10 @@ frontend/
   React + TypeScript + Vite
   reusable UI components, typed API modules, routing, query/cache layer
 
+mobile/
+  Flutter app for Android and iOS
+  Groww-style trading UI over the same Flask /api/v1 contracts
+
 backend/
   Flask application factory
   versioned API routes, domain services, providers, workers, health checks
@@ -65,6 +69,8 @@ proxies `/api` requests to Flask.
 ## Tech Stack
 
 - Frontend: React, TypeScript, Vite, Tailwind CSS, Vitest, Playwright.
+- Mobile: Flutter (Android + iOS) in `mobile/`, same Flask API as the website.
+  See `mobile/README.md`.
 - Backend: Python, Flask, Flask-SocketIO, Pydantic contracts, SQLite for local
   development.
 - Production: Supabase (Auth, Postgres, row-level security), Render (API),
