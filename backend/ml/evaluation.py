@@ -23,7 +23,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Protocol, Sequence
+from statistics import NormalDist
+from typing import Any, Callable, Protocol, Sequence
 
 import numpy as np
 
@@ -114,16 +115,47 @@ def assert_causal(
 # ------------------------------------------------------------------------ the run
 
 
+@dataclass(frozen=True)
+class Target:
+    """What is being forecast: a function of prices from each origin to origin + horizon."""
+
+    name: str
+    compute: Callable[[np.ndarray, np.ndarray, int], np.ndarray]
+
+
+def _log_return_target(closes: np.ndarray, origins: np.ndarray, horizon: int) -> np.ndarray:
+    return np.log(closes[origins + horizon] / closes[origins])
+
+
+def _realized_vol_target(closes: np.ndarray, origins: np.ndarray, horizon: int) -> np.ndarray:
+    """sqrt of the summed squared daily log returns over the next ``horizon`` days."""
+    squared = np.diff(np.log(closes)) ** 2
+    cumulative = np.concatenate([[0.0], np.cumsum(squared)])
+    return np.sqrt(cumulative[origins + horizon] - cumulative[origins])
+
+
+LOG_RETURN = Target("log_return", _log_return_target)
+REALIZED_VOL = Target("realized_vol", _realized_vol_target)
+
+
 @dataclass
 class WalkForwardRun:
     horizon: int
     folds: list[Fold]
     origins: np.ndarray
     fold_ids: np.ndarray
-    actual: np.ndarray  # realised horizon log returns at the test origins
+    actual: np.ndarray  # realised target (a horizon log return unless ``target`` says otherwise)
     close_at_origin: np.ndarray
     close_at_target: np.ndarray
     predictions: dict[str, np.ndarray] = field(default_factory=dict)
+    target: Target = LOG_RETURN
+    #: Optional per-model health information (for example how often a fit was rejected).
+    diagnostics: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    @property
+    def realized_return(self) -> np.ndarray:
+        """Realised horizon log return, whatever the target is (used for interval coverage)."""
+        return np.log(self.close_at_target / self.close_at_origin)
 
 
 def run_walk_forward(
@@ -135,6 +167,7 @@ def run_walk_forward(
     test_size: int,
     first_origin: int = 60,
     step: int | None = None,
+    target: Target = LOG_RETURN,
 ) -> WalkForwardRun:
     """Fit and predict every forecaster on identical expanding-window folds."""
     closes = np.asarray(closes, dtype=float)
@@ -161,9 +194,11 @@ def run_walk_forward(
         fit_closes = closes[: fold.test_start]
         for model in forecasters:
             model.fit(fit_closes, train_origins, horizon)
-            predictions[model.name].append(
-                np.asarray(model.predict(closes[: fold.test_end], test_origins, horizon), dtype=float)
-            )
+            forecast = np.asarray(model.predict(closes[: fold.test_end], test_origins, horizon), dtype=float)
+            if not np.all(np.isfinite(forecast)):
+                # A scoreboard that averages over NaN or infinity reports nonsense, so refuse.
+                raise ValueError(f"{model.name} produced non-finite forecasts in fold {fold.index}.")
+            predictions[model.name].append(forecast)
         origins.append(test_origins)
         fold_ids.append(np.full(len(test_origins), fold.index))
 
@@ -173,10 +208,12 @@ def run_walk_forward(
         folds=folds,
         origins=all_origins,
         fold_ids=np.concatenate(fold_ids),
-        actual=np.log(closes[all_origins + horizon] / closes[all_origins]),
+        actual=target.compute(closes, all_origins, horizon),
         close_at_origin=closes[all_origins],
         close_at_target=closes[all_origins + horizon],
         predictions={name: np.concatenate(chunks) for name, chunks in predictions.items()},
+        target=target,
+        diagnostics={m.name: m.diagnostics() for m in forecasters if callable(getattr(m, "diagnostics", None))},
     )
 
 
@@ -208,6 +245,59 @@ def absolute_error(run: WalkForwardRun, name: str) -> np.ndarray:
 
 def squared_error(run: WalkForwardRun, name: str) -> np.ndarray:
     return (run.actual - run.predictions[name]) ** 2
+
+
+_VARIANCE_FLOOR = 1e-12
+
+
+def qlike_loss(run: WalkForwardRun, name: str) -> np.ndarray:
+    """QLIKE loss on variances: ``a/p - ln(a/p) - 1`` with ``a`` the realised variance.
+
+    The standard loss for volatility forecasts (Patton, 2011): it is robust to noise in
+    the realised-variance proxy and penalises under-prediction more than over-prediction,
+    which matches the cost of an over-confident risk range.
+    """
+    realised = np.maximum(run.actual**2, _VARIANCE_FLOOR)
+    predicted = np.maximum(run.predictions[name] ** 2, _VARIANCE_FLOOR)
+    ratio = realised / predicted
+    return ratio - np.log(ratio) - 1.0
+
+
+def vol_metrics(run: WalkForwardRun, name: str) -> dict[str, float]:
+    """Accuracy of a volatility forecast (the target is horizon realised volatility)."""
+    actual, pred = run.actual, run.predictions[name]
+    log_a = np.log(np.maximum(actual, 1e-8))
+    log_p = np.log(np.maximum(pred, 1e-8))
+    correlation = float(np.corrcoef(log_a, log_p)[0, 1]) if np.std(log_p) > 0 else 0.0
+    return {
+        "n": int(len(actual)),
+        "mae": float(np.abs(actual - pred).mean()),
+        "rmse": float(np.sqrt(((actual - pred) ** 2).mean())),
+        "qlike": float(qlike_loss(run, name).mean()),
+        "mean_log_ratio": float((log_p - log_a).mean()),  # > 0: forecasts run high on average
+        "log_correlation": correlation,
+    }
+
+
+def interval_coverage(run: WalkForwardRun, name: str, *, level: float = 0.8) -> dict[str, float]:
+    """Empirical coverage of a symmetric range built from a volatility forecast.
+
+    The range is ``+/- z * sigma`` around zero (the forecast mean is negligible next to
+    the spread over a few days), with ``z`` from the normal quantile for ``level``.
+    ``scale_to_nominal`` is the factor that would have produced exactly ``level``
+    coverage out of sample: 1.0 is perfect, above 1.0 means the ranges were too narrow.
+    """
+    z = NormalDist().inv_cdf(0.5 + level / 2.0)
+    sigma = np.maximum(run.predictions[name], 1e-8)
+    realised = np.abs(run.realized_return)
+    covered = realised <= z * sigma
+    needed = float(np.quantile(realised / sigma, level)) / z
+    return {
+        "level": level,
+        "coverage": float(covered.mean()),
+        "mean_half_width_pct": float((np.expm1(z * sigma)).mean() * 100),
+        "scale_to_nominal": needed,
+    }
 
 
 def fold_win_rate(loss_model: np.ndarray, loss_base: np.ndarray, fold_ids: np.ndarray) -> float:
@@ -323,7 +413,7 @@ def compare_to_baselines(
     loss: str = "absolute",
 ) -> dict[str, dict[str, Any]]:
     """Model-vs-baseline accuracy, significance and fold consistency."""
-    loss_fn = absolute_error if loss == "absolute" else squared_error
+    loss_fn = {"absolute": absolute_error, "squared": squared_error, "qlike": qlike_loss}[loss]
     loss_model = loss_fn(run, model)
     out: dict[str, dict[str, Any]] = {}
     for base in baselines:

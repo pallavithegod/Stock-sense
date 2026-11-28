@@ -173,9 +173,16 @@ validation gate against a zero-return baseline. Storage is small: 50 symbols x
   persistence and drift.
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward                 # live provider data, no database
+.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward                 # return forecasts, live provider data, no database
 .\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward --source supabase
+.\.venv\Scripts\python.exe -m scripts.evaluate_volatility                   # volatility models + range calibration (needs ".[train]")
 ```
+
+Volatility forecasting (`backend/ml/volatility.py`) compares HAR-RV (a regression on
+daily, weekly and monthly realised volatility) and GARCH(1,1) against the industry
+baselines (last-week realised volatility and RiskMetrics EWMA) using the QLIKE loss.
+`scripts/evaluate_volatility.py` also reports whether the "likely range" a forecast
+implies actually contains the outcome as often as it claims.
 
 Training-only libraries (scikit-learn, scipy, arch) live in the `train` extra
 (`pip install ".[train]"`), used by the scheduled GitHub Actions job. They are never

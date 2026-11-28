@@ -1,4 +1,4 @@
-"""Walk-forward scoreboard: baselines and challengers across the whole universe.
+"""Walk-forward scoreboard for RETURN forecasts: baselines and the original momentum rule.
 
 Read-only. By default prices come straight from the market-data provider, so no
 database or credentials are needed:
@@ -11,7 +11,8 @@ SUPABASE_URL and SUPABASE_SECRET_KEY in the environment or ./.env).
 For every symbol the script runs expanding-window walk-forward evaluation (purged by
 the forecast horizon), compares each challenger with the persistence and drift
 baselines using a Diebold-Mariano test, corrects the per-symbol p-values for testing
-many symbols (Benjamini-Hochberg), and applies the release gate.
+many symbols (Benjamini-Hochberg), and applies the release gate. For volatility
+forecasts see ``scripts/evaluate_volatility.py``.
 """
 
 from __future__ import annotations
@@ -19,28 +20,20 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
 from backend.domain.market.universe import DEFAULT_UNIVERSE
 from backend.domain.predictions.market_model import _ordered_closes
 from backend.ml.baselines import ExpandingDrift, Momentum, Persistence, SmaReversion
-from backend.ml.evaluation import (
-    GateConfig,
-    always_up_accuracy,
-    benjamini_hochberg,
-    compare_to_baselines,
-    forecast_metrics,
-    release_gate,
-    run_walk_forward,
-)
+from backend.ml.evaluation import LOG_RETURN, always_up_accuracy, forecast_metrics
+from backend.ml.scoreboard import Loader, evaluate_universe as _evaluate
 
 BASELINES = ("persistence", "drift")
-Loader = Callable[[str], np.ndarray]
+CHALLENGERS = ("momentum20", "sma20")
 
 
-def _provider_loader(period: str) -> Loader:
+def provider_loader(period: str) -> Loader:
     from backend.services.market_data import YFinanceMarketDataProvider
 
     provider = YFinanceMarketDataProvider()
@@ -57,7 +50,7 @@ def _provider_loader(period: str) -> Loader:
     return load
 
 
-def _supabase_loader(limit: int) -> Loader:
+def supabase_loader(limit: int) -> Loader:
     from dotenv import load_dotenv
 
     from backend.services.daily_market_collection import SupabaseDailyBarStore
@@ -71,82 +64,32 @@ def _supabase_loader(limit: int) -> Loader:
     return load
 
 
-def evaluate_universe(
-    symbols: list[str],
-    load_closes: Loader,
-    *,
-    horizon: int,
-    min_train: int,
-    test_size: int,
-    challengers: tuple[str, ...] = ("momentum20", "sma20"),
-    gate: GateConfig = GateConfig(),
-) -> dict:
-    per_symbol: dict[str, dict] = {}
-    skipped: dict[str, str] = {}
-    for symbol in symbols:
-        closes = load_closes(symbol)
-        try:
-            models = [Persistence(), ExpandingDrift(), SmaReversion(), Momentum()]
-            run = run_walk_forward(closes, models, horizon=horizon, min_train=min_train, test_size=test_size)
-        except ValueError as exc:
-            skipped[symbol] = str(exc)
-            continue
-        per_symbol[symbol] = {
-            "bars": int(len(closes)),
-            "folds": len(run.folds),
-            "oos_origins": int(len(run.origins)),
-            "always_up_accuracy": always_up_accuracy(run),
-            "metrics": {name: forecast_metrics(run, name) for name in run.predictions},
-            "comparison": {name: compare_to_baselines(run, name, list(BASELINES)) for name in challengers},
-        }
-
-    # Multiple testing: one hypothesis per symbol, per challenger, per baseline.
-    decisions: dict[str, dict[str, dict]] = {name: {} for name in challengers}
-    for name in challengers:
-        adjusted = {
-            base: dict(
-                zip(
-                    per_symbol,
-                    benjamini_hochberg([per_symbol[s]["comparison"][name][base]["p_model_better"] for s in per_symbol]),
-                )
-            )
-            for base in BASELINES
-        }
-        for symbol, entry in per_symbol.items():
-            q = {base: adjusted[base][symbol] for base in BASELINES}
-            decision = release_gate(entry["comparison"][name], q, n_folds=entry["folds"], config=gate)
-            decisions[name][symbol] = {"release": decision.release, "reasons": decision.reasons, "q_value": q}
-
-    return {
-        "settings": {"horizon": horizon, "min_train": min_train, "test_size": test_size, "gate": vars(gate)},
-        "skipped": skipped,
-        "per_symbol": per_symbol,
-        "decisions": decisions,
-        "summary": {name: _summarize(per_symbol, decisions[name], name) for name in challengers},
-    }
-
-
-def _summarize(per_symbol: dict, decisions: dict, name: str) -> dict:
-    improvements = [entry["comparison"][name]["persistence"]["improvement_pct"] for entry in per_symbol.values()]
-    p_values = [entry["comparison"][name]["persistence"]["p_model_better"] for entry in per_symbol.values()]
-    return {
-        "symbols": len(per_symbol),
-        "median_improvement_vs_persistence_pct": float(np.median(improvements)) if improvements else None,
-        "symbols_better_than_persistence": int(sum(i > 0 for i in improvements)),
-        "symbols_significantly_worse_p05": int(sum(p > 0.95 for p in p_values)),
-        "symbols_released_by_gate": int(sum(d["release"] for d in decisions.values())),
-    }
+def evaluate_universe(symbols: list[str], load_closes: Loader, *, horizon: int, min_train: int, test_size: int) -> dict:
+    return _evaluate(
+        symbols,
+        load_closes,
+        models_factory=lambda: [Persistence(), ExpandingDrift(), SmaReversion(), Momentum()],
+        baselines=BASELINES,
+        challengers=CHALLENGERS,
+        metrics_fn=forecast_metrics,
+        horizon=horizon,
+        min_train=min_train,
+        test_size=test_size,
+        target=LOG_RETURN,
+        loss="absolute",
+        extras_fn=lambda run: {"always_up_accuracy": always_up_accuracy(run)},
+    )
 
 
 def _print_report(result: dict) -> None:
     settings = result["settings"]
-    print(f"Walk-forward: horizon={settings['horizon']}d, min_train={settings['min_train']}, test_size={settings['test_size']}")
+    print(f"Walk-forward returns: horizon={settings['horizon']}d, min_train={settings['min_train']}, test_size={settings['test_size']}")
     for name, summary in result["summary"].items():
-        print(f"\n== {name} vs persistence/drift across {summary['symbols']} symbols")
+        print(f"\n== {name} vs {summary['baseline']} across {summary['symbols']} symbols")
         print(
-            f"   median MAE improvement vs persistence: {summary['median_improvement_vs_persistence_pct']:+.2f}% | "
-            f"better in {summary['symbols_better_than_persistence']}/{summary['symbols']} symbols | "
-            f"significantly worse (p>0.95) in {summary['symbols_significantly_worse_p05']} | "
+            f"   median MAE improvement: {summary['median_improvement_pct']:+.2f}% | "
+            f"better in {summary['symbols_better']}/{summary['symbols']} symbols | "
+            f"significantly worse (raw p>0.95) in {summary['symbols_significantly_worse_raw_p05']} | "
             f"released by gate: {summary['symbols_released_by_gate']}"
         )
     print("\nPer symbol (momentum20): improvement vs persistence | DM p(better) | folds won | direction acc (always-up)")
@@ -173,10 +116,8 @@ def main(argv: list[str] | None = None, *, loader: Loader | None = None) -> int:
     args = parser.parse_args(argv)
 
     symbols = args.symbol or [symbol for symbol, _ in DEFAULT_UNIVERSE]
-    load = loader or (_provider_loader(args.period) if args.source == "provider" else _supabase_loader(5000))
-    result = evaluate_universe(
-        symbols, load, horizon=args.horizon, min_train=args.min_train, test_size=args.test_size
-    )
+    load = loader or (provider_loader(args.period) if args.source == "provider" else supabase_loader(5000))
+    result = evaluate_universe(symbols, load, horizon=args.horizon, min_train=args.min_train, test_size=args.test_size)
     _print_report(result)
     if args.out:
         Path(args.out).write_text(json.dumps(result, indent=1, default=float), encoding="utf-8")
