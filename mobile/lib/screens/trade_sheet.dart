@@ -123,7 +123,7 @@ class _TradeSheetState extends State<TradeSheet> {
                 width: 42,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Groww.line,
+                  color: Groww.lineOf(context),
                   borderRadius: BorderRadius.circular(20),
                 ),
               ),
@@ -137,7 +137,7 @@ class _TradeSheetState extends State<TradeSheet> {
               isBuy
                   ? 'Adds an open tax lot from a recorded buy.'
                   : 'Simulate tax lots, then record a FIFO sell.',
-              style: const TextStyle(color: Groww.muted),
+              style: TextStyle(color: Groww.mutedOf(context)),
             ),
             const SizedBox(height: 16),
             TextField(
@@ -230,7 +230,7 @@ class _SimulationView extends StatelessWidget {
         padding: const EdgeInsets.only(top: 8),
         child: Text(
           data.toString(),
-          style: const TextStyle(fontSize: 12, color: Groww.muted),
+          style: TextStyle(fontSize: 12, color: Groww.mutedOf(context)),
         ),
       );
     }

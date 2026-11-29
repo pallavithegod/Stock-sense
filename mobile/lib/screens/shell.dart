@@ -108,11 +108,11 @@ class _AppShellState extends State<AppShell> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        const Expanded(
+                        Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
+                              const Text(
                                 'StockSense',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
@@ -122,7 +122,7 @@ class _AppShellState extends State<AppShell> {
                               Text(
                                 'NSE · BSE · AI Quant',
                                 style: TextStyle(
-                                  color: Groww.muted,
+                                  color: Groww.mutedOf(context),
                                   fontSize: 12,
                                 ),
                               ),

@@ -11,8 +11,11 @@ dependencies:
     sdk: flutter
   cupertino_icons: ^1.0.8
   dio: ^5.9.0
+  firebase_auth: ^5.5.1
+  firebase_core: ^3.12.1
   fl_chart: ^1.1.1
   flutter_local_notifications: ^18.0.1
+  google_sign_in: ^6.2.2
   intl: ^0.20.2
   provider: ^6.1.5
   shared_preferences: ^2.5.3

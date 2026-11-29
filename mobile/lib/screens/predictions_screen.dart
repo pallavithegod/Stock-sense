@@ -26,7 +26,7 @@ class PredictionsScreen extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
-          const Text('Signals', style: TextStyle(color: Groww.muted)),
+          Text('Signals', style: TextStyle(color: Groww.mutedOf(context))),
           const Text(
             'Predictions',
             style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
@@ -103,8 +103,8 @@ class PredictionsScreen extends StatelessWidget {
                                 if (row.dataQuality != null)
                                   titleize(row.dataQuality),
                               ].join(' · '),
-                              style: const TextStyle(
-                                color: Groww.muted,
+                              style: TextStyle(
+                                color: Groww.mutedOf(context),
                                 fontSize: 12,
                               ),
                             ),
@@ -136,17 +136,19 @@ class PredictionsScreen extends StatelessWidget {
   }
 
   Widget _stat(String label, String value) {
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(color: Groww.muted, fontSize: 12)),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-          ),
-        ],
+    return Builder(
+      builder: (context) => AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(color: Groww.mutedOf(context), fontSize: 12)),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
       ),
     );
   }

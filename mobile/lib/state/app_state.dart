@@ -34,6 +34,15 @@ class AppState extends ChangeNotifier {
     'HAL',
   ];
 
+  static const String renderApiBase = 'https://stock-sense-vf4s.onrender.com/api/v1';
+  static const String localApiBase = 'http://192.168.0.159:5000/api/v1';
+
+  bool isLoggedIn = false;
+  String? userName;
+  String? userEmail;
+  String? userPhotoUrl;
+  String? connectionNote;
+
   Set<String> watchlist = {..._defaultWatchlist};
   List<UserPriceAlert> customAlerts = [];
   ThemeMode themeMode = ThemeMode.system;
@@ -45,6 +54,10 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> allocation = {};
 
   void _loadLocalPrefs() {
+    isLoggedIn = _prefs.getBool('is_logged_in') ?? false;
+    userName = _prefs.getString('user_name');
+    userEmail = _prefs.getString('user_email');
+    userPhotoUrl = _prefs.getString('user_photo');
     final savedTheme = _prefs.getString('theme_mode');
     themeMode = switch (savedTheme) {
       'light' => ThemeMode.light,
@@ -68,6 +81,36 @@ class AppState extends ChangeNotifier {
         }
       } catch (_) {}
     }
+  }
+
+  Future<void> setSignedInUser({
+    required String name,
+    required String email,
+    String? photoUrl,
+  }) async {
+    isLoggedIn = true;
+    userName = name;
+    userEmail = email;
+    userPhotoUrl = photoUrl;
+    await _prefs.setBool('is_logged_in', true);
+    await _prefs.setString('user_name', name);
+    await _prefs.setString('user_email', email);
+    if (photoUrl != null) {
+      await _prefs.setString('user_photo', photoUrl);
+    }
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    isLoggedIn = false;
+    userName = null;
+    userEmail = null;
+    userPhotoUrl = null;
+    await _prefs.setBool('is_logged_in', false);
+    await _prefs.remove('user_name');
+    await _prefs.remove('user_email');
+    await _prefs.remove('user_photo');
+    notifyListeners();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -211,39 +254,61 @@ class AppState extends ChangeNotifier {
   Future<void> refreshAll() async {
     refreshing = true;
     globalError = null;
+    connectionNote = null;
     notifyListeners();
     try {
-      await Future.wait([
-        _safe(() async {
-          dashboard = await api.dashboard();
-          if (dashboard!.positions.isNotEmpty) {
-            holdings = dashboard!.positions;
+      await _fetchAllData();
+      if (dashboard == null && stocks.isEmpty && apiBase != localApiBase) {
+        // Fallback to local Wi-Fi backend if Render is unavailable/timing out
+        final previous = apiBase;
+        client.update(baseUrl: localApiBase);
+        try {
+          await _fetchAllData();
+          if (dashboard != null || stocks.isNotEmpty) {
+            globalError = null;
+            connectionNote =
+                'Connected to Local PC ($localApiBase) because Render timed out.';
+          } else {
+            client.update(baseUrl: previous);
           }
-          if (dashboard!.accountMetrics.isNotEmpty) {
-            accountMetrics = dashboard!.accountMetrics;
-          }
-        }),
-        _safe(() async => stocks = await api.stocks()),
-        _safe(_loadPortfolio),
-        _safe(() async => predictions = await api.predictions()),
-        _safe(() async => articles = await api.news()),
-        _safe(() async => alerts = await api.alerts()),
-        _safe(() async => research = await api.research()),
-        _safe(() async => system = await api.systemStatus()),
-        _safe(() async => volatility = await api.volatilityForecasts()),
-        _safe(() async => modelAccuracy = await api.modelAccuracy()),
-        _safe(() async {
-          final fb = await api.newsFeedback(limit: 20);
-          newsLikedCount = (fb['see_more_count'] as num?)?.toInt() ?? newsLikedCount;
-          newsDislikedCount = (fb['see_less_count'] as num?)?.toInt() ?? newsDislikedCount;
-        }),
-      ]);
+        } catch (_) {
+          client.update(baseUrl: previous);
+        }
+      }
     } catch (error) {
       globalError = error.toString();
     } finally {
       refreshing = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _fetchAllData() async {
+    await Future.wait([
+      _safe(() async {
+        dashboard = await api.dashboard();
+        if (dashboard!.positions.isNotEmpty) {
+          holdings = dashboard!.positions;
+        }
+        if (dashboard!.accountMetrics.isNotEmpty) {
+          accountMetrics = dashboard!.accountMetrics;
+        }
+      }),
+      _safe(() async => stocks = await api.stocks()),
+      _safe(_loadPortfolio),
+      _safe(() async => predictions = await api.predictions()),
+      _safe(() async => articles = await api.news()),
+      _safe(() async => alerts = await api.alerts()),
+      _safe(() async => research = await api.research()),
+      _safe(() async => system = await api.systemStatus()),
+      _safe(() async => volatility = await api.volatilityForecasts()),
+      _safe(() async => modelAccuracy = await api.modelAccuracy()),
+      _safe(() async {
+        final fb = await api.newsFeedback(limit: 20);
+        newsLikedCount = (fb['see_more_count'] as num?)?.toInt() ?? newsLikedCount;
+        newsDislikedCount = (fb['see_less_count'] as num?)?.toInt() ?? newsDislikedCount;
+      }),
+    ]);
   }
 
   Future<void> _loadPortfolio() async {

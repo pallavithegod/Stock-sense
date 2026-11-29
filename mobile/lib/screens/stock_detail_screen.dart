@@ -96,7 +96,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: Groww.card,
+          backgroundColor: Groww.cardOf(context),
           title: Text('Set Price Alert · ${widget.symbol}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -191,7 +191,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
         : pts.map((p) => p.low ?? p.close).reduce((a, b) => a < b ? a : b);
 
     return Scaffold(
-      backgroundColor: Groww.bg,
+      backgroundColor: Groww.bgOf(context),
       appBar: AppBar(
         title: Text(stock?.ticker ?? widget.symbol),
         actions: [
@@ -255,21 +255,21 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                 Expanded(
                   child: Text(
                     stock?.title ?? widget.symbol,
-                    style: const TextStyle(color: Groww.muted),
+                    style: TextStyle(color: Groww.mutedOf(context)),
                   ),
                 ),
                 if (stock?.sector != null)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                     decoration: BoxDecoration(
-                      color: Groww.card,
+                      color: Groww.cardOf(context),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Groww.line),
+                      border: Border.all(color: Groww.lineOf(context)),
                     ),
                     child: Text(
                       stock!.sector!,
-                      style: const TextStyle(
-                        color: Groww.muted,
+                      style: TextStyle(
+                        color: Groww.mutedOf(context),
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                       ),
@@ -360,7 +360,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                           child: Text(
                             r,
                             style: TextStyle(
-                              color: active ? Groww.green : Groww.muted,
+                              color: active ? Groww.green : Groww.mutedOf(context),
                               fontWeight: FontWeight.w800,
                               fontSize: 12,
                             ),
@@ -469,7 +469,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                   const SizedBox(height: 6),
                   Text(
                     _shortMap(emotion),
-                    style: const TextStyle(color: Groww.muted, height: 1.4),
+                    style: TextStyle(color: Groww.mutedOf(context), height: 1.4),
                   ),
                   const Divider(height: 24),
                   Text(
@@ -479,7 +479,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                   const SizedBox(height: 6),
                   Text(
                     _shortMap(futures),
-                    style: const TextStyle(color: Groww.muted, height: 1.4),
+                    style: TextStyle(color: Groww.mutedOf(context), height: 1.4),
                   ),
                 ],
               ),
@@ -509,7 +509,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                             article.summary!,
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Groww.muted),
+                            style: TextStyle(color: Groww.mutedOf(context)),
                           ),
                         ],
                       ],
@@ -585,14 +585,14 @@ class _StatCol extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        Text(label, style: const TextStyle(color: Groww.muted, fontSize: 11)),
+        Text(label, style: TextStyle(color: Groww.mutedOf(context), fontSize: 11)),
         const SizedBox(height: 3),
         Text(
           value,
           style: TextStyle(
             fontWeight: FontWeight.w800,
             fontSize: 13,
-            color: color ?? Groww.text,
+            color: color ?? Groww.textOf(context),
           ),
         ),
       ],

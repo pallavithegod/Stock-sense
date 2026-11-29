@@ -21,7 +21,7 @@ class YouScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
-        const Text('Account', style: TextStyle(color: Groww.muted)),
+        Text('Account', style: TextStyle(color: Groww.mutedOf(context))),
         const Text(
           'You',
           style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
@@ -30,27 +30,34 @@ class YouScreen extends StatelessWidget {
         AppCard(
           child: Row(
             children: [
-              const LogoAvatar('S', size: 52),
+              LogoAvatar((app.userName ?? 'S').substring(0, 1), size: 52),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'StockSense desk',
-                      style: TextStyle(
+                    Text(
+                      app.userName ?? 'StockSense desk',
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
                       ),
                     ),
                     Text(
-                      'API ${app.apiBase}',
+                      app.userEmail ?? 'API ${app.apiBase}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Groww.muted, fontSize: 12),
+                      style: TextStyle(
+                        color: Groww.mutedOf(context),
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
+              ),
+              TextButton(
+                onPressed: () => app.signOut(),
+                child: const Text('Sign out'),
               ),
             ],
           ),
@@ -73,10 +80,10 @@ class YouScreen extends StatelessWidget {
               Expanded(
                 child: Text(
                   'News Swipe (${app.newsLikedCount} liked · ${app.newsDislikedCount} skipped)',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded, color: Groww.muted),
+              Icon(Icons.chevron_right_rounded, color: Groww.mutedOf(context)),
             ],
           ),
         ),
@@ -92,9 +99,9 @@ class YouScreen extends StatelessWidget {
                   '9:00 AM IST Market Open Reminder',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Mon–Fri NSE/BSE pre-open alert to review stocks & invest',
-                  style: TextStyle(color: Groww.muted, fontSize: 12),
+                  style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
                 ),
                 value: app.marketReminderEnabled,
                 onChanged: (v) => app.setMarketReminder(v),
@@ -184,17 +191,17 @@ class YouScreen extends StatelessWidget {
             context,
             MaterialPageRoute(builder: (_) => const ResearchScreen()),
           ),
-          child: const Row(
+          child: Row(
             children: [
-              Icon(Icons.science_outlined, color: Groww.green),
-              SizedBox(width: 12),
-              Expanded(
+              const Icon(Icons.science_outlined, color: Groww.green),
+              const SizedBox(width: 12),
+              const Expanded(
                 child: Text(
                   'Research lab',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: Groww.muted),
+              Icon(Icons.chevron_right_rounded, color: Groww.mutedOf(context)),
             ],
           ),
         ),
@@ -204,17 +211,17 @@ class YouScreen extends StatelessWidget {
             context,
             MaterialPageRoute(builder: (_) => const SettingsScreen()),
           ),
-          child: const Row(
+          child: Row(
             children: [
-              Icon(Icons.settings_outlined, color: Groww.green),
-              SizedBox(width: 12),
-              Expanded(
+              const Icon(Icons.settings_outlined, color: Groww.green),
+              const SizedBox(width: 12),
+              const Expanded(
                 child: Text(
                   'API & tokens',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: Groww.muted),
+              Icon(Icons.chevron_right_rounded, color: Groww.mutedOf(context)),
             ],
           ),
         ),
@@ -246,7 +253,7 @@ class YouScreen extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 'Version ${asText(app.system['version']) ?? '--'}\nThis app uses the same Flask /api/v1 contracts as the website. Portfolio mutations stay on the existing buy/sell endpoints.',
-                style: const TextStyle(color: Groww.muted, height: 1.45),
+                style: TextStyle(color: Groww.mutedOf(context), height: 1.45),
               ),
             ],
           ),
@@ -289,14 +296,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('API & tokens')),
-      backgroundColor: Groww.bg,
+      appBar: AppBar(title: Text('API & tokens')),
+      backgroundColor: Groww.bgOf(context),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'Point this app at the existing StockSense Flask API. Android emulator uses 10.0.2.2 for localhost. iOS simulator can use 127.0.0.1.',
-            style: TextStyle(color: Groww.muted, height: 1.45),
+          Text(
+            'Tap a preset below to switch between your Render cloud backend and your Local PC Wi-Fi backend (192.168.0.159:5000).',
+            style: TextStyle(color: Groww.mutedOf(context), height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () async {
+                    base.text = AppState.renderApiBase;
+                    await context.read<AppState>().saveConnection(
+                      baseUrl: AppState.renderApiBase,
+                      accessToken: access.text,
+                      demoToken: demo.text,
+                    );
+                    if (mounted) {
+                      setState(() => message = 'Switched to Render Cloud!');
+                    }
+                  },
+                  child: const Text('Use Render Cloud'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () async {
+                    base.text = AppState.localApiBase;
+                    await context.read<AppState>().saveConnection(
+                      baseUrl: AppState.localApiBase,
+                      accessToken: access.text,
+                      demoToken: demo.text,
+                    );
+                    if (mounted) {
+                      setState(() => message = 'Switched to Local PC Wi-Fi!');
+                    }
+                  },
+                  child: const Text('Use Local PC'),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           TextField(

@@ -58,15 +58,15 @@ class HomeScreen extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'NSE · BSE Live',
-                      style: TextStyle(color: Groww.muted, fontSize: 12),
+                      style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
                     ),
-                    Text(
+                    const Text(
                       'StockSense',
                       style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
                     ),
@@ -91,7 +91,36 @@ class HomeScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
+          if (app.connectionNote != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: AppCard(
+                padding: const EdgeInsets.all(12),
+                borderColor: Groww.green,
+                child: Text(
+                  app.connectionNote!,
+                  style: const TextStyle(
+                    color: Groww.green,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
           ErrorBanner(app.globalError),
+          if (app.globalError != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: OutlinedButton.icon(
+                onPressed: () => app.saveConnection(
+                  baseUrl: AppState.localApiBase,
+                  accessToken: app.accessToken,
+                  demoToken: app.demoToken,
+                ),
+                icon: const Icon(Icons.wifi_rounded, size: 18),
+                label: const Text('Connect to Local PC (192.168.0.159:5000)'),
+              ),
+            ),
           SizedBox(
             height: 96,
             child: ListView.separated(
@@ -215,10 +244,10 @@ class HomeScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Portfolio',
                   style: TextStyle(
-                    color: Groww.muted,
+                    color: Groww.mutedOf(context),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -335,8 +364,8 @@ class HomeScreen extends StatelessWidget {
                             stock.sector ?? 'NSE',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Groww.muted,
+                            style: TextStyle(
+                              color: Groww.mutedOf(context),
                               fontSize: 11,
                             ),
                           ),
@@ -366,7 +395,7 @@ class HomeScreen extends StatelessWidget {
             'Your watchlist',
             action: Text(
               '${displayWatchlist.length} pinned',
-              style: const TextStyle(color: Groww.muted),
+              style: TextStyle(color: Groww.mutedOf(context)),
             ),
           ),
           if (app.bootstrapping && displayWatchlist.isEmpty)
@@ -415,8 +444,8 @@ class HomeScreen extends StatelessWidget {
                         children: [
                           Text(
                             article.source ?? 'Market',
-                            style: const TextStyle(
-                              color: Groww.muted,
+                            style: TextStyle(
+                              color: Groww.mutedOf(context),
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),
@@ -435,8 +464,8 @@ class HomeScreen extends StatelessWidget {
                               article.summary!,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Groww.muted,
+                              style: TextStyle(
+                                color: Groww.mutedOf(context),
                                 height: 1.4,
                               ),
                             ),
@@ -494,7 +523,7 @@ class _MiniStat extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: Groww.muted, fontSize: 12)),
+        Text(label, style: TextStyle(color: Groww.mutedOf(context), fontSize: 12)),
         const SizedBox(height: 2),
         Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
       ],
@@ -537,7 +566,7 @@ class _StockTile extends StatelessWidget {
                     ].whereType<String>().join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Groww.muted, fontSize: 12),
+                    style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
                   ),
                 ],
               ),
@@ -550,7 +579,7 @@ class _StockTile extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: stock.price != null ? 14 : 12,
-                    color: stock.price != null ? Groww.text : Groww.muted,
+                    color: stock.price != null ? Groww.textOf(context) : Groww.mutedOf(context),
                   ),
                 ),
                 if (stock.changePercent != null)

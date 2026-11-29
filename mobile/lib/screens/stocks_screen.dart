@@ -135,12 +135,12 @@ class _StocksScreenState extends State<StocksScreen> {
                 selected: selected,
                 selectedColor: Groww.green.withValues(alpha: 0.18),
                 labelStyle: TextStyle(
-                  color: selected ? Groww.green : Groww.text,
+                  color: selected ? Groww.green : Groww.textOf(context),
                   fontWeight: FontWeight.w700,
                   fontSize: 12,
                 ),
                 side: BorderSide(
-                  color: selected ? Groww.green : Groww.line,
+                  color: selected ? Groww.green : Groww.lineOf(context),
                 ),
                 onSelected: (_) => setState(() => selectedFilter = filter),
               );
@@ -156,8 +156,8 @@ class _StocksScreenState extends State<StocksScreen> {
                 querying
                     ? '${rows.length} search results'
                     : '${rows.length} NSE stocks',
-                style: const TextStyle(
-                  color: Groww.muted,
+                style: TextStyle(
+                  color: Groww.mutedOf(context),
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
@@ -239,16 +239,16 @@ class _SortPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: active ? Groww.green.withValues(alpha: 0.16) : Groww.card,
+          color: active ? Groww.green.withValues(alpha: 0.16) : Groww.cardOf(context),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: active ? Groww.green : Groww.line,
+            color: active ? Groww.green : Groww.lineOf(context),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: active ? Groww.green : Groww.muted,
+            color: active ? Groww.green : Groww.mutedOf(context),
             fontSize: 11,
             fontWeight: FontWeight.w700,
           ),
@@ -296,7 +296,7 @@ class _Row extends StatelessWidget {
                     ].whereType<String>().join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Groww.muted, fontSize: 12),
+                    style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
                   ),
                 ],
               ),
@@ -309,7 +309,7 @@ class _Row extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: stock.price != null ? 14 : 12,
-                    color: stock.price != null ? Groww.text : Groww.muted,
+                    color: stock.price != null ? Groww.textOf(context) : Groww.mutedOf(context),
                   ),
                 ),
                 if (stock.changePercent != null)
@@ -328,7 +328,7 @@ class _Row extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               icon: Icon(
                 watched ? Icons.star_rounded : Icons.star_outline_rounded,
-                color: watched ? const Color(0xFFF59E0B) : Groww.muted,
+                color: watched ? const Color(0xFFF59E0B) : Groww.mutedOf(context),
                 size: 22,
               ),
               onPressed: () => app.toggleWatchlist(stock.symbol),

@@ -28,7 +28,7 @@ class ResearchScreen extends StatelessWidget {
     final message = asText(payload['message']);
 
     return Scaffold(
-      backgroundColor: Groww.bg,
+      backgroundColor: Groww.bgOf(context),
       appBar: AppBar(title: const Text('Research')),
       body: RefreshIndicator(
         onRefresh: app.refreshAll,
@@ -65,8 +65,8 @@ class ResearchScreen extends StatelessWidget {
                           const SizedBox(height: 6),
                           Text(
                             report.description!,
-                            style: const TextStyle(
-                              color: Groww.muted,
+                            style: TextStyle(
+                              color: Groww.mutedOf(context),
                               height: 1.4,
                             ),
                           ),
@@ -116,8 +116,8 @@ class ResearchScreen extends StatelessWidget {
                         if (insight.description != null)
                           Text(
                             insight.description!,
-                            style: const TextStyle(
-                              color: Groww.muted,
+                            style: TextStyle(
+                              color: Groww.mutedOf(context),
                               height: 1.4,
                             ),
                           ),
@@ -127,8 +127,8 @@ class ResearchScreen extends StatelessWidget {
                             if (insight.timeframe != null) insight.timeframe,
                             if (insight.impact != null) insight.impact,
                           ].join(' · '),
-                          style: const TextStyle(
-                            color: Groww.muted,
+                          style: TextStyle(
+                            color: Groww.mutedOf(context),
                             fontSize: 12,
                           ),
                         ),

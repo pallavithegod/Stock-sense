@@ -26,7 +26,7 @@ class PortfolioScreen extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
-          const Text('Your holdings', style: TextStyle(color: Groww.muted)),
+          Text('Your holdings', style: TextStyle(color: Groww.mutedOf(context))),
           const Text(
             'Portfolio',
             style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
@@ -38,9 +38,9 @@ class PortfolioScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Current value',
-                  style: TextStyle(color: Groww.muted),
+                  style: TextStyle(color: Groww.mutedOf(context)),
                 ),
                 Text(
                   money(current),
@@ -116,8 +116,8 @@ class PortfolioScreen extends StatelessWidget {
                             ),
                             Text(
                               '${number(item.quantity)} shares · Avg ${money(item.avgPrice)}',
-                              style: const TextStyle(
-                                color: Groww.muted,
+                              style: TextStyle(
+                                color: Groww.mutedOf(context),
                                 fontSize: 12,
                               ),
                             ),
@@ -170,8 +170,8 @@ class PortfolioScreen extends StatelessWidget {
                                 ),
                                 Text(
                                   '${lot.buyDate ?? '--'} · ${lot.status ?? 'open'}',
-                                  style: const TextStyle(
-                                    color: Groww.muted,
+                                  style: TextStyle(
+                                    color: Groww.mutedOf(context),
                                     fontSize: 12,
                                   ),
                                 ),
@@ -214,8 +214,8 @@ class PortfolioScreen extends StatelessWidget {
                                 ),
                                 Text(
                                   '${gain.gainType ?? 'Gain'} · ${gain.sellDate ?? '--'}',
-                                  style: const TextStyle(
-                                    color: Groww.muted,
+                                  style: TextStyle(
+                                    color: Groww.mutedOf(context),
                                     fontSize: 12,
                                   ),
                                 ),
@@ -232,7 +232,7 @@ class PortfolioScreen extends StatelessWidget {
           AppCard(
             child: Text(
               _pretty(app.tax),
-              style: const TextStyle(height: 1.45, color: Groww.text),
+              style: TextStyle(height: 1.45, color: Groww.textOf(context)),
             ),
           ),
         ],
@@ -241,12 +241,14 @@ class PortfolioScreen extends StatelessWidget {
   }
 
   Widget _kv(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(color: Groww.muted, fontSize: 12)),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-      ],
+    return Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: TextStyle(color: Groww.mutedOf(context), fontSize: 12)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ],
+      ),
     );
   }
 
