@@ -1,20 +1,9 @@
-import 'dart:io';
-
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 
 String defaultApiBase() {
   const fromDefine = String.fromEnvironment('API_BASE_URL');
   if (fromDefine.isNotEmpty) return fromDefine.replaceAll(RegExp(r'/$'), '');
-  if (kIsWeb) {
-    final host = Uri.base.host;
-    if (host.isNotEmpty && host != 'localhost' && host != '127.0.0.1') {
-      return '${Uri.base.scheme}://$host:5000/api/v1';
-    }
-    return 'http://127.0.0.1:5000/api/v1';
-  }
-  if (!kIsWeb && Platform.isAndroid) return 'http://192.168.0.159:5000/api/v1';
-  return 'http://192.168.0.159:5000/api/v1';
+  return 'https://stock-sense-vf4s.onrender.com/api/v1';
 }
 
 class ApiClient {
