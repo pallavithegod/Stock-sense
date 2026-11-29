@@ -36,11 +36,15 @@ class StockSenseApp extends StatelessWidget {
         }
         return state;
       },
-      child: MaterialApp(
-        title: 'StockSense',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light(),
-        home: const AppShell(),
+      child: Consumer<AppState>(
+        builder: (context, app, _) => MaterialApp(
+          title: 'StockSense',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: app.themeMode,
+          home: const AppShell(),
+        ),
       ),
     );
   }

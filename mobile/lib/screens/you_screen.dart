@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../api/api_client.dart';
+import '../services/notification_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../utils/format.dart';
@@ -58,22 +59,125 @@ class YouScreen extends StatelessWidget {
         AppCard(
           onTap: () => Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const NewsScreen()),
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                appBar: AppBar(title: const Text('Market News')),
+                body: const NewsScreen(),
+              ),
+            ),
           ),
-          child: const Row(
+          child: Row(
             children: [
-              Icon(Icons.newspaper_outlined, color: Groww.green),
-              SizedBox(width: 12),
+              const Icon(Icons.style_outlined, color: Groww.green),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'News & alerts',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                  'News Swipe (${app.newsLikedCount} liked · ${app.newsDislikedCount} skipped)',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: Groww.muted),
+              const Icon(Icons.chevron_right_rounded, color: Groww.muted),
             ],
           ),
         ),
+        const SizedBox(height: 12),
+        const SectionLabel('Market Alerts & Theme'),
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  '9:00 AM IST Market Open Reminder',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Mon–Fri NSE/BSE pre-open alert to review stocks & invest',
+                  style: TextStyle(color: Groww.muted, fontSize: 12),
+                ),
+                value: app.marketReminderEnabled,
+                onChanged: (v) => app.setMarketReminder(v),
+              ),
+              const SizedBox(height: 6),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final top = app.dashboard?.topStocks.isNotEmpty == true
+                      ? app.dashboard!.topStocks.first
+                      : null;
+                  MarketNotificationService.instance.showMarketOpenNow(
+                    highlightSymbol: top?.ticker,
+                    price: top?.price,
+                  );
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Test 9:00 AM IST market alert sent!'),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                label: const Text('Send Test Market Alert Now'),
+              ),
+              const Divider(height: 22),
+              const Text(
+                'Appearance',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(
+                      value: ThemeMode.light,
+                      icon: Icon(Icons.light_mode_outlined, size: 16),
+                      label: Text('Light'),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.dark,
+                      icon: Icon(Icons.dark_mode_outlined, size: 16),
+                      label: Text('Dark'),
+                    ),
+                    ButtonSegment(
+                      value: ThemeMode.system,
+                      icon: Icon(Icons.phone_android_outlined, size: 16),
+                      label: Text('System'),
+                    ),
+                  ],
+                  selected: {app.themeMode},
+                  onSelectionChanged: (set) => app.setThemeMode(set.first),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (app.customAlerts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const SectionLabel('Your price alerts'),
+          ...app.customAlerts.map(
+            (a) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: AppCard(
+                child: Row(
+                  children: [
+                    LogoAvatar(a.symbol, size: 36),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        '${a.symbol} ${a.above ? '≥' : '≤'} ${money(a.targetPrice)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Groww.red),
+                      onPressed: () => app.removePriceAlert(a.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         AppCard(
           onTap: () => Navigator.push(

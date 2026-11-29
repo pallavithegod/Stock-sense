@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
 import '../api/stocksense_api.dart';
 import '../models/models.dart';
+import '../services/notification_service.dart';
 import '../utils/jsonx.dart';
 
 class AppState extends ChangeNotifier {
@@ -35,8 +36,22 @@ class AppState extends ChangeNotifier {
 
   Set<String> watchlist = {..._defaultWatchlist};
   List<UserPriceAlert> customAlerts = [];
+  ThemeMode themeMode = ThemeMode.system;
+  bool marketReminderEnabled = true;
+  int newsLikedCount = 0;
+  int newsDislikedCount = 0;
+  Map<String, dynamic> volatility = {};
+  Map<String, dynamic> modelAccuracy = {};
+  Map<String, dynamic> allocation = {};
 
   void _loadLocalPrefs() {
+    final savedTheme = _prefs.getString('theme_mode');
+    themeMode = switch (savedTheme) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+    marketReminderEnabled = _prefs.getBool('market_reminder') ?? true;
     final savedWatch = _prefs.getStringList('watchlist');
     if (savedWatch != null && savedWatch.isNotEmpty) {
       watchlist = savedWatch.map((e) => e.toUpperCase()).toSet();
@@ -53,6 +68,47 @@ class AppState extends ChangeNotifier {
         }
       } catch (_) {}
     }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    themeMode = mode;
+    final name = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await _prefs.setString('theme_mode', name);
+    notifyListeners();
+  }
+
+  Future<void> setMarketReminder(bool enabled) async {
+    marketReminderEnabled = enabled;
+    await _prefs.setBool('market_reminder', enabled);
+    if (enabled) {
+      await MarketNotificationService.instance.scheduleMarketOpen9AmIst();
+    } else {
+      await MarketNotificationService.instance.cancelMarketOpenReminder();
+    }
+    notifyListeners();
+  }
+
+  Future<void> swipeNews(NewsArticle article, {required bool like}) async {
+    if (like) {
+      newsLikedCount += 1;
+    } else {
+      newsDislikedCount += 1;
+    }
+    notifyListeners();
+    try {
+      await api.sendNewsFeedback(
+        title: article.title,
+        direction: like ? 'right' : 'left',
+        articleId: article.url ?? article.title,
+        source: article.source,
+        url: article.url,
+        symbol: article.symbol,
+      );
+    } catch (_) {}
   }
 
   bool isWatched(String symbol) => watchlist.contains(symbol.toUpperCase());
@@ -125,6 +181,11 @@ class AppState extends ChangeNotifier {
   Future<void> bootstrap() async {
     bootstrapping = true;
     notifyListeners();
+    if (marketReminderEnabled) {
+      MarketNotificationService.instance
+          .scheduleMarketOpen9AmIst()
+          .catchError((_) {});
+    }
     await refreshAll();
     bootstrapping = false;
     notifyListeners();
@@ -169,6 +230,13 @@ class AppState extends ChangeNotifier {
         _safe(() async => alerts = await api.alerts()),
         _safe(() async => research = await api.research()),
         _safe(() async => system = await api.systemStatus()),
+        _safe(() async => volatility = await api.volatilityForecasts()),
+        _safe(() async => modelAccuracy = await api.modelAccuracy()),
+        _safe(() async {
+          final fb = await api.newsFeedback(limit: 20);
+          newsLikedCount = (fb['see_more_count'] as num?)?.toInt() ?? newsLikedCount;
+          newsDislikedCount = (fb['see_less_count'] as num?)?.toInt() ?? newsDislikedCount;
+        }),
       ]);
     } catch (error) {
       globalError = error.toString();

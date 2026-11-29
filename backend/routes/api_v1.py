@@ -555,6 +555,100 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
         meta = provenance(provider=payload.get("source") or "unavailable", fetched_at=payload.get("timestamp"), quality_status=_quality_from(payload))
         return jsonify(success_payload(payload, provenance_meta=meta))
 
+    def _ensure_news_swipes_table():
+        import sqlite3
+        from pathlib import Path
+        db_path = Path(services.settings.db_path)
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path))
+        conn.row_factory = sqlite3.Row
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS news_swipes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                article_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                source TEXT,
+                url TEXT,
+                symbol TEXT,
+                category TEXT,
+                direction TEXT NOT NULL,
+                preference TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+        return conn
+
+    @blueprint.post("/api/v1/news/feedback")
+    def save_news_feedback():
+        from datetime import datetime, timezone
+        body = request.get_json(silent=True) or {}
+        direction = str(body.get("direction") or "").strip().lower()
+        if direction not in ("left", "right"):
+            return jsonify(error_payload("direction must be 'left' or 'right'", code="VALIDATION_ERROR")), 400
+        title = str(body.get("title") or "").strip()
+        if not title:
+            return jsonify(error_payload("title is required", code="VALIDATION_ERROR")), 400
+        preference = "see_more" if direction == "right" else "see_less"
+        article_id = str(body.get("article_id") or body.get("url") or title[:80]).strip()
+        source = str(body.get("source") or "").strip() or None
+        url = str(body.get("url") or "").strip() or None
+        symbol = str(body.get("symbol") or "").strip().upper() or None
+        category = str(body.get("category") or "").strip() or None
+        created_at = datetime.now(timezone.utc).isoformat()
+        conn = _ensure_news_swipes_table()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO news_swipes (article_id, title, source, url, symbol, category, direction, preference, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (article_id, title, source, url, symbol, category, direction, preference, created_at),
+            )
+            conn.commit()
+            saved = {
+                "id": cur.lastrowid,
+                "article_id": article_id,
+                "title": title,
+                "source": source,
+                "url": url,
+                "symbol": symbol,
+                "category": category,
+                "direction": direction,
+                "preference": preference,
+                "created_at": created_at,
+            }
+        finally:
+            conn.close()
+        return _raw_success({"saved": saved}, provider="local_sqlite", quality_status="ok")
+
+    @blueprint.get("/api/v1/news/feedback")
+    def list_news_feedback():
+        limit = max(1, min(request.args.get("limit", 50, type=int) or 50, 200))
+        conn = _ensure_news_swipes_table()
+        try:
+            rows = conn.execute(
+                "SELECT id, article_id, title, source, url, symbol, category, direction, preference, created_at FROM news_swipes ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            counts = conn.execute(
+                "SELECT preference, COUNT(*) AS cnt FROM news_swipes GROUP BY preference"
+            ).fetchall()
+        finally:
+            conn.close()
+        summary = {row["preference"]: row["cnt"] for row in counts}
+        return _raw_success(
+            {
+                "see_more_count": summary.get("see_more", 0),
+                "see_less_count": summary.get("see_less", 0),
+                "swipes": [dict(r) for r in rows],
+            },
+            provider="local_sqlite",
+            quality_status="ok",
+        )
+
     @blueprint.get("/api/v1/alerts")
     def alerts():
         payload = news_service.alerts()

@@ -150,7 +150,12 @@ class HomeScreen extends StatelessWidget {
                   label: 'News',
                   onTap: () => Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const NewsScreen()),
+                    MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Market News')),
+                        body: const NewsScreen(),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -381,7 +386,12 @@ class HomeScreen extends StatelessWidget {
             action: TextButton(
               onPressed: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const NewsScreen()),
+                MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Market News')),
+                    body: const NewsScreen(),
+                  ),
+                ),
               ),
               child: const Text('See all'),
             ),

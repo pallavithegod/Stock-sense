@@ -17,6 +17,6 @@ void main() {
     expect(find.text('Stocks'), findsWidgets);
     expect(find.text('Portfolio'), findsWidgets);
     expect(find.text('Predict'), findsWidgets);
-    expect(find.text('You'), findsWidgets);
+    expect(find.text('News'), findsWidgets);
   });
 }

@@ -211,4 +211,64 @@ class StockSenseApi {
       await client.get('/futures-analysis/${Uri.encodeComponent(symbol)}'),
     );
   }
+
+  Future<Map<String, dynamic>> sendNewsFeedback({
+    required String title,
+    required String direction,
+    String? articleId,
+    String? source,
+    String? url,
+    String? symbol,
+    String? category,
+  }) async {
+    return asMap(
+      await client.post('/news/feedback', {
+        'title': title,
+        'direction': direction,
+        'article_id': ?articleId,
+        'source': ?source,
+        'url': ?url,
+        'symbol': ?symbol,
+        'category': ?category,
+      }),
+    );
+  }
+
+  Future<Map<String, dynamic>> newsFeedback({int limit = 50}) async {
+    return asMap(
+      await client.get('/news/feedback', query: {'limit': limit}),
+    );
+  }
+
+  Future<Map<String, dynamic>> volatilityForecasts() async {
+    return asMap(await client.get('/forecasts/volatility'));
+  }
+
+  Future<Map<String, dynamic>> volatilityScorecard() async {
+    return asMap(await client.get('/forecasts/volatility/scorecard'));
+  }
+
+  Future<Map<String, dynamic>> modelAccuracy() async {
+    return asMap(await client.get('/predictions/model/accuracy'));
+  }
+
+  Future<Map<String, dynamic>> learningStats() async {
+    return asMap(await client.get('/predictions/learning/stats'));
+  }
+
+  Future<Map<String, dynamic>> portfolioAllocation() async {
+    return asMap(await client.get('/portfolio/allocation'));
+  }
+
+  Future<Map<String, dynamic>> portfolioScorecard() async {
+    return asMap(await client.get('/portfolio/scorecard'));
+  }
+
+  Future<Map<String, dynamic>> diagnostics() async {
+    return asMap(await client.get('/system/diagnostics'));
+  }
+
+  Future<void> deletePosition(String symbol) async {
+    await client.delete('/portfolio/${Uri.encodeComponent(symbol)}');
+  }
 }

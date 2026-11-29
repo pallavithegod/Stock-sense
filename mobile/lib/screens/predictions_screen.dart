@@ -40,6 +40,28 @@ class PredictionsScreen extends StatelessWidget {
               Expanded(child: _stat('Avg confidence', number(avg))),
             ],
           ),
+          if (app.volatility.isNotEmpty || app.modelAccuracy.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            AppCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Volatility & Model Health',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Volatility status: ${app.volatility['data_quality'] ?? app.volatility['status'] ?? 'active'} · Accuracy: ${app.modelAccuracy['accuracy'] ?? app.modelAccuracy['directional_accuracy'] ?? 'evaluating'}',
+                    style: TextStyle(
+                      color: Groww.mutedOf(context),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           const SectionLabel('Opportunity radar'),
           if (app.bootstrapping && rows.isEmpty)
