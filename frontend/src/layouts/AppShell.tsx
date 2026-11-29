@@ -2,18 +2,45 @@ import { useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import { appRoutes, labelForPage, pathForPage } from '../router/routes'
 import type { AppPage } from '../types/navigation'
+import type { StockSearchResult } from '../types/stock'
 import { useAuth } from '../auth/useAuth'
+import { DataStatus } from '../components/DataStatus'
+import { GlobalSearch } from '../components/GlobalSearch'
+import { ThemeControl } from '../components/ThemeControl'
+import { useDashboardQuery, useForecastsQuery, useScorecardQuery } from '../query/sharedQueries'
+import { normalizeDashboard } from '../utils/dashboardAdapter'
+import { formatNumber, formatPercent, formatRate } from '../utils/format'
+import { statusFromProvenance } from '../utils/dataStatus'
+import type { DataStatus as DataStatusValue } from '../types/provenance'
 
 type AppShellProps = {
   activePage: AppPage
   children: ReactNode
   onPageChange: (page: AppPage) => void
+  onSelectStock: (stock: StockSearchResult) => void
 }
 
-export function AppShell({ activePage, children, onPageChange }: AppShellProps) {
+function statusOf(meta: Parameters<typeof statusFromProvenance>[0], failed: boolean, loading: boolean): DataStatusValue | null {
+  if (loading) return null
+  return failed ? 'unavailable' : statusFromProvenance(meta)
+}
+
+export function AppShell({ activePage, children, onPageChange, onSelectStock }: AppShellProps) {
   const currentPageLabel = labelForPage(activePage)
   const { user, signOut } = useAuth()
   const [authActionError, setAuthActionError] = useState<string | null>(null)
+
+  // Sidebar figures come from the same cached requests the pages use. Nothing here is hardcoded.
+  const dashboard = useDashboardQuery()
+  const forecasts = useForecastsQuery()
+  const scorecard = useScorecardQuery()
+  const normalized = normalizeDashboard(dashboard.data?.data)
+  const index = normalized.indices[0]
+  const marketStatus = statusOf(dashboard.data?.meta?.provenance, Boolean(dashboard.error) && !dashboard.data, dashboard.loading)
+  const forecastList = forecasts.data?.data
+  const forecastStatus = statusOf(forecasts.data?.meta?.provenance, Boolean(forecasts.error) && !forecasts.data, forecasts.loading)
+  const board = scorecard.data?.data
+  const boardStatus = statusOf(scorecard.data?.meta?.provenance, Boolean(scorecard.error) && !scorecard.data, scorecard.loading)
 
   async function handleSignOut() {
     setAuthActionError(null)
@@ -30,35 +57,37 @@ export function AppShell({ activePage, children, onPageChange }: AppShellProps) 
     onPageChange(page)
   }
 
+  const navLinks = appRoutes.map((item) => (
+    <a
+      aria-current={activePage === item.id ? 'page' : undefined}
+      className={activePage === item.id ? 'active' : ''}
+      href={pathForPage(item.id)}
+      key={item.id}
+      onClick={(event) => handleNavigate(event, item.id)}
+    >
+      {item.label}
+    </a>
+  ))
+
   return (
     <div className="stocksense-app">
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
       <header className="stocksense-header">
         <div className="stocksense-brand">
           <span className="stocksense-atom" aria-hidden="true" />
           <span className="stocksense-brand-text">StockSense</span>
-          <span className="stocksense-live"><span /> LIVE NSE/BSE</span>
+          <span className="stocksense-live">
+            NSE/BSE {marketStatus ? <DataStatus status={marketStatus} /> : <span className="data-status">Checking…</span>}
+          </span>
         </div>
-
         <nav aria-label="Primary" className="stocksense-top-nav">
-          {appRoutes.map((item) => (
-            <a
-              aria-current={activePage === item.id ? 'page' : undefined}
-              className={activePage === item.id ? 'active' : ''}
-              href={pathForPage(item.id)}
-              key={item.id}
-              onClick={(event) => handleNavigate(event, item.id)}
-            >
-              {item.label}
-            </a>
-          ))}
+          {navLinks}
         </nav>
-
         <div className="stocksense-header-tools">
-          <label className="stocksense-search">
-            <span aria-hidden="true">Q</span>
-            <input placeholder="Search stocks, signals, portfolio" />
-          </label>
-          <button className="stocksense-icon-btn" type="button" aria-label="Theme palette">TM</button>
+          <GlobalSearch onSelect={onSelectStock} />
+          <ThemeControl />
           {authActionError ? <span role="alert" className="text-xs text-rose-300">{authActionError}</span> : null}
           <button
             className="stocksense-avatar"
@@ -74,9 +103,8 @@ export function AppShell({ activePage, children, onPageChange }: AppShellProps) 
           </button>
         </div>
       </header>
-
       <div className="stocksense-main">
-        <aside className="stocksense-sidebar">
+        <aside className="stocksense-sidebar" aria-label="Market summary">
           <div className="stocksense-sidebar-title">
             <span className="stocksense-atom small" aria-hidden="true" />
             <div>
@@ -84,67 +112,58 @@ export function AppShell({ activePage, children, onPageChange }: AppShellProps) 
               <span>Market intelligence desk</span>
             </div>
           </div>
-
           <div className="stocksense-side-card accent-yellow">
             <div className="side-card-head">
-              <b>Dashboard</b>
-              <span className="pill green">AUTO</span>
+              <b>{index?.name ?? 'Market'}</b>
+              {marketStatus ? <DataStatus status={marketStatus} /> : null}
             </div>
-            <div className="side-row"><span>Total Return</span><b id="portVal">--</b></div>
-            <div className="side-row"><span>Model Accuracy</span><b className="cyan">Live</b></div>
+            <div className="side-row">
+              <span>Level</span>
+              <b>{index ? formatNumber(index.price) : '--'}</b>
+            </div>
+            <div className="side-row">
+              <span>Change</span>
+              <b className={index?.changePercent === undefined ? '' : index.changePercent >= 0 ? 'green' : 'red'}>
+                {index?.changePercent === undefined ? '--' : formatPercent(index.changePercent)}
+              </b>
+            </div>
           </div>
-
-          <div className="stocksense-side-card mini-chart-card">
+          <div className="stocksense-side-section">
             <div className="side-card-head">
-              <b>AI Index</b>
-              <span className="green">+--</span>
+              <b>Volatility forecasts</b>
+              {forecastStatus ? <DataStatus status={forecastStatus} /> : null}
             </div>
-            <div className="mini-spark" aria-hidden="true">
-              <span style={{ height: '28%' }} />
-              <span style={{ height: '45%' }} />
-              <span style={{ height: '36%' }} />
-              <span style={{ height: '64%' }} />
-              <span style={{ height: '52%' }} />
-              <span style={{ height: '78%' }} />
-              <span style={{ height: '68%' }} />
+            <div className="side-row">
+              <span>Stocks covered</span>
+              <b>{forecastList?.forecasts?.length ? formatNumber(forecastList.forecasts.length) : '--'}</b>
             </div>
-            <div className="side-row"><span>Session</span><b>SYNC</b></div>
+            <div className="side-row">
+              <span>As of</span>
+              <b>{forecastList?.as_of_date ?? '--'}</b>
+            </div>
+            <div className="side-row">
+              <span>Horizon</span>
+              <b>{forecastList?.horizon_days ? `${forecastList.horizon_days} trading days` : '--'}</b>
+            </div>
           </div>
-
           <div className="stocksense-side-section">
-            <div className="side-card-head"><b>AI Performance</b><span>--</span></div>
-            <div className="side-row"><span>Total Predictions</span><b>--</b></div>
-            <div className="side-row"><span>Model Accuracy</span><b className="cyan">--</b></div>
-            <div className="side-row"><span>Commodities Signal</span><b className="green">--</b></div>
+            <div className="side-card-head">
+              <b>Forecast scorecard</b>
+              {boardStatus ? <DataStatus status={boardStatus} /> : null}
+            </div>
+            <div className="side-row">
+              <span>Scored forecasts</span>
+              <b>{board?.scored_forecasts === undefined ? '--' : `${board.scored_forecasts} / ${board.min_for_verdict ?? '--'}`}</b>
+            </div>
+            <div className="side-row">
+              <span>80% range hit rate</span>
+              <b>{board?.coverage ? formatRate(board.coverage.observed_80) : '--'}</b>
+            </div>
           </div>
-
-          <div className="stocksense-side-section">
-            <div className="side-card-head"><b>Market Snapshot</b><span className="pill">NOW</span></div>
-            <div className="side-row"><span>Momentum Score</span><b className="green">--</b></div>
-            <div className="side-row"><span>Trend Divergence</span><b className="cyan">--</b></div>
-            <div className="side-row"><span>AI Self-Learning</span><b className="pill cyan">Cycle --</b></div>
-          </div>
-
-          <div className="sync-card">
-            <span>System Sync</span>
-            <div><i /></div>
-          </div>
-
           <nav aria-label="Primary" className="stocksense-mobile-nav">
-            {appRoutes.map((item) => (
-              <a
-                aria-current={activePage === item.id ? 'page' : undefined}
-                className={activePage === item.id ? 'active' : ''}
-                href={pathForPage(item.id)}
-                key={item.id}
-                onClick={(event) => handleNavigate(event, item.id)}
-              >
-                {item.label}
-              </a>
-            ))}
+            {navLinks}
           </nav>
         </aside>
-
         <section className="stocksense-workspace">
           <div className="stocksense-topbar">
             <div>
@@ -152,7 +171,9 @@ export function AppShell({ activePage, children, onPageChange }: AppShellProps) 
               <h1>{currentPageLabel}</h1>
             </div>
           </div>
-          <main className="stocksense-content">{children}</main>
+          <main className="stocksense-content" id="main-content" tabIndex={-1}>
+            {children}
+          </main>
         </section>
       </div>
     </div>

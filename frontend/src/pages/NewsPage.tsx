@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
-import { getAlerts, getMarketNews, getSymbolNews } from '../api/news'
+import { getAlertsWithMeta, getMarketNewsWithMeta, getSymbolNews } from '../api/news'
+import { DataStatus } from '../components/DataStatus'
 import { MetricCard } from '../components/MetricCard'
 import { SectionHeader } from '../components/SectionHeader'
 import { StatePanel } from '../components/StatePanel'
 import { useQuery } from '../query/useQuery'
+import { statusFromProvenance } from '../utils/dataStatus'
 import { formatNumber } from '../utils/format'
 import { AlertsList, ArticleCard } from './news/NewsPresentation'
 import { asArray, asRecord, sentimentTone } from './news/newsView'
@@ -11,8 +13,8 @@ import { asArray, asRecord, sentimentTone } from './news/newsView'
 export function NewsPage() {
   const [symbol, setSymbol] = useState('')
   const [submittedSymbol, setSubmittedSymbol] = useState('')
-  const loadMarketNews = useCallback((signal: AbortSignal) => getMarketNews({ signal }), [])
-  const loadAlerts = useCallback((signal: AbortSignal) => getAlerts({ signal }), [])
+  const loadMarketNews = useCallback((signal: AbortSignal) => getMarketNewsWithMeta({ signal }), [])
+  const loadAlerts = useCallback((signal: AbortSignal) => getAlertsWithMeta({ signal }), [])
   const loadSymbolNews = useCallback(
     (signal: AbortSignal) => getSymbolNews(submittedSymbol, { signal }),
     [submittedSymbol],
@@ -37,11 +39,15 @@ export function NewsPage() {
     staleMs: 60_000,
   })
 
-  const sentiment = asRecord(marketNews.data?.sentiment)
-  const articles = marketNews.data?.articles ?? []
+  const marketPayload = marketNews.data?.data
+  const alertsPayload = alerts.data?.data
+  const hasAlertRows = Boolean(alertsPayload?.alerts?.length)
+  const sentiment = asRecord(marketPayload?.sentiment)
+  const articles = marketPayload?.articles ?? []
   const symbolArticles = symbolNews.data?.articles ?? []
-  const sectors = Object.entries(asRecord(marketNews.data?.sectorwise)).slice(0, 6)
-  const heatmap = asArray(marketNews.data?.heatmap ?? sentiment.heatmap).slice(0, 6)
+  const newsStatus = articles.length ? statusFromProvenance(marketNews.data?.meta?.provenance) : 'unavailable'
+  const sectors = Object.entries(asRecord(marketPayload?.sectorwise)).slice(0, 6)
+  const heatmap = asArray(marketPayload?.heatmap ?? sentiment.heatmap).slice(0, 6)
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -54,36 +60,36 @@ export function NewsPage() {
         <MetricCard
           metric={{
             label: 'Sentiment',
-            value: String(sentiment.label ?? marketNews.data?.label ?? 'neutral'),
+            value: String(sentiment.label ?? marketPayload?.label ?? '--'),
             detail: `${formatNumber(sentiment.total_articles ?? articles.length)} articles`,
-            tone: sentimentTone(sentiment.label ?? marketNews.data?.label),
+            tone: sentimentTone(sentiment.label ?? marketPayload?.label),
           }}
         />
         <MetricCard
           metric={{
             label: 'Score',
-            value: formatNumber(sentiment.overall_score ?? marketNews.data?.sentiment_score),
+            value: formatNumber(sentiment.overall_score ?? marketPayload?.sentiment_score),
           }}
         />
         <MetricCard
           metric={{
             label: 'Confidence',
-            value: formatNumber(sentiment.confidence ?? marketNews.data?.confidence),
+            value: formatNumber(sentiment.confidence ?? marketPayload?.confidence),
           }}
         />
         <MetricCard
           metric={{
             label: 'Triggered alerts',
-            value: alerts.data?.triggered_today ?? 0,
-            detail: `${alerts.data?.active_alerts ?? 0} active`,
-            tone: (alerts.data?.triggered_today ?? 0) > 0 ? 'warning' : 'neutral',
+            value: hasAlertRows ? (alertsPayload?.triggered_today ?? '--') : '--',
+            detail: hasAlertRows ? `${alertsPayload?.active_alerts ?? 0} active` : 'Alert service not available yet',
+            tone: hasAlertRows && (alertsPayload?.triggered_today ?? 0) > 0 ? 'warning' : 'neutral',
           }}
         />
       </div>
 
       <div className="mt-5 grid gap-4 xl:grid-cols-[1.3fr_0.8fr]">
         <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Market" title="Latest articles" />
+          <SectionHeader action={marketNews.loading ? undefined : <DataStatus status={newsStatus} />} eyebrow="Market" title="Latest articles" />
           <div className="mt-4 space-y-3">
             {marketNews.loading ? (
               <StatePanel title="Loading news" description="Fetching market news." />
@@ -142,7 +148,7 @@ export function NewsPage() {
               ) : alerts.error ? (
                 <StatePanel title="Alerts unavailable" description={alerts.error} />
               ) : (
-                <AlertsList alerts={alerts.data?.alerts ?? []} />
+                <AlertsList alerts={alertsPayload?.alerts ?? []} />
               )}
             </div>
           </section>

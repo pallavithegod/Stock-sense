@@ -2,6 +2,7 @@ import { apiClient } from './client'
 import { recordOf } from '../schemas/runtime'
 import type { RequestOptions } from '../types/api'
 import type { AlertsPayload, NewsPayload, ResearchPayload } from '../types/news'
+import type { WithMeta } from '../types/provenance'
 
 function asNewsPayload(payload: NewsPayload | null | undefined): NewsPayload {
   return payload ?? { articles: [] }
@@ -54,4 +55,27 @@ export function getFuturesAnalysis(symbol: string, options?: RequestOptions) {
     timeoutMs: 25000,
     ...options,
   })
+}
+
+export function getMarketNewsWithMeta(options?: RequestOptions): Promise<WithMeta<NewsPayload>> {
+  return apiClient.getWithMeta<NewsPayload>('/news/market', { timeoutMs: 20000, ...options })
+}
+
+export async function getResearchWithMeta(options?: RequestOptions): Promise<WithMeta<ResearchPayload>> {
+  const { data, meta } = await apiClient.getWithMeta<ResearchPayload & {
+    research_reports?: ResearchPayload['researchreports']
+    ai_insights?: ResearchPayload['aiinsights']
+  }>('/research', { timeoutMs: 20000, ...options })
+  return {
+    meta,
+    data: {
+      ...data,
+      researchreports: data.researchreports ?? data.research_reports ?? [],
+      aiinsights: data.aiinsights ?? data.ai_insights ?? [],
+    },
+  }
+}
+
+export function getAlertsWithMeta(options?: RequestOptions): Promise<WithMeta<AlertsPayload>> {
+  return apiClient.getWithMeta<AlertsPayload>('/alerts', { timeoutMs: 20000, ...options })
 }

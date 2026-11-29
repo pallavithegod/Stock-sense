@@ -13,8 +13,8 @@ export function ArticleCard({ article }: { article: NewsArticle }) {
         {article.sector ? <span>{article.sector}</span> : null}
       </div>
       <h3 className="mt-2 text-base font-semibold leading-6 text-white">{article.title || 'Market update'}</h3>
-      {article.description ? (
-        <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-400">{article.description}</p>
+      {article.description ?? article.summary ? (
+        <p className="mt-2 line-clamp-3 text-sm leading-6 text-slate-400">{String(article.description ?? article.summary)}</p>
       ) : null}
       {article.why_it_matters ? (
         <p className="mt-2 rounded-md bg-cyan-300/10 px-3 py-2 text-xs leading-5 text-cyan-100">

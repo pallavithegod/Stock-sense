@@ -30,6 +30,7 @@ import type {
   PortfolioPosition,
 } from '../types/portfolio'
 import { usePortfolioQueries } from './portfolio/usePortfolioQueries'
+import { PortfolioTop } from '../legacy/tabs/PortfolioTop'
 import type { FieldErrors, PositionForm, SellForm } from './portfolio/portfolioView'
 
 function newIdempotencyKey() {
@@ -38,7 +39,12 @@ function newIdempotencyKey() {
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-export function PortfolioPage() {
+type PortfolioPageProps = {
+  /** Render the legacy NEXUS layout on top: its header, cards, ADD controls and table replace the buy form. */
+  legacy?: boolean
+}
+
+export function PortfolioPage({ legacy = false }: PortfolioPageProps = {}) {
   const [selectedSymbol, setSelectedSymbol] = useState('')
   const [buyRequestKey, setBuyRequestKey] = useState(newIdempotencyKey)
   const [sellRequestKey, setSellRequestKey] = useState(newIdempotencyKey)
@@ -163,13 +169,29 @@ export function PortfolioPage() {
     }))
   }
 
+  const header = legacy ? (
+    <PortfolioTop
+      errors={positionErrors}
+      form={positionForm}
+      onChange={setPositionForm}
+      onSubmit={(event) => void submitPosition(event)}
+      positions={positions}
+      saving={saving}
+    />
+  ) : null
+
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="mb-6 flex items-end justify-between gap-3">
-        <div>
-          <div className="text-sm font-medium uppercase text-cyan-300">Portfolio</div>
-          <h1 className="mt-1 text-2xl font-semibold text-white">Portfolio Desk</h1>
-        </div>
+    <div className={legacy ? 'tab-content active' : 'mx-auto max-w-7xl'} id={legacy ? 'portfolio' : undefined}>
+      {header}
+      <div className={legacy ? 'nx-current-section mb-6 flex items-end justify-between gap-3' : 'mb-6 flex items-end justify-between gap-3'}>
+        {legacy ? (
+          <h3 style={{ color: 'var(--electric-cyan)', margin: 0 }}>Holdings, Lots &amp; FIFO Sells</h3>
+        ) : (
+          <div>
+            <div className="text-sm font-medium uppercase text-cyan-300">Portfolio</div>
+            <h1 className="mt-1 text-2xl font-semibold text-white">Portfolio Desk</h1>
+          </div>
+        )}
         <IconButton
           disabled={portfolio.refreshing}
           label="Refresh portfolio"
@@ -198,20 +220,22 @@ export function PortfolioPage() {
         totalValue={totalValue}
       />
 
-      <div className="mt-5 grid gap-4 xl:grid-cols-[1.5fr_0.9fr]">
+      <div className={legacy ? 'mt-5 grid gap-4' : 'mt-5 grid gap-4 xl:grid-cols-[1.5fr_0.9fr]'}>
         <HoldingsTable
           onSelect={syncSellPosition}
           portfolio={portfolio}
           positions={positions}
           selectedSymbol={selectedSymbol}
         />
-        <PositionFormPanel
-          errors={positionErrors}
-          form={positionForm}
-          onChange={setPositionForm}
-          onSubmit={(event) => void submitPosition(event)}
-          saving={saving}
-        />
+        {legacy ? null : (
+          <PositionFormPanel
+            errors={positionErrors}
+            form={positionForm}
+            onChange={setPositionForm}
+            onSubmit={(event) => void submitPosition(event)}
+            saving={saving}
+          />
+        )}
       </div>
 
       <div className="mt-5 grid gap-4 xl:grid-cols-2">

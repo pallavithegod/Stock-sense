@@ -29,6 +29,8 @@ function recordValue(record: unknown, ...keys: string[]) {
 }
 
 function toNumber(value: unknown): number | undefined {
+  // Number(null) is 0 and Number('') is 0; neither is a real value.
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return undefined
   const num = Number(value)
   return Number.isFinite(num) ? num : undefined
 }

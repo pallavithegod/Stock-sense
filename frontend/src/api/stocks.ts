@@ -1,7 +1,8 @@
 import { apiClient } from './client'
 import { optionalArray } from '../schemas/runtime'
 import type { RequestOptions } from '../types/api'
-import type { StockSearchResult, StockSummary } from '../types/stock'
+import type { StockHistoryPayload, StockSearchResult, StockSummary } from '../types/stock'
+import type { WithMeta } from '../types/provenance'
 import { normalizeSearchResults } from '../utils/stockSearch'
 
 type SearchPayload = {
@@ -54,4 +55,28 @@ export async function getStocks(limit = 20, options?: RequestOptions) {
 
 export function getStock(symbol: string, options?: RequestOptions) {
   return apiClient.get<StockSummary>(`/stocks/${encodeURIComponent(symbol)}`, { timeoutMs: 20000, ...options })
+}
+
+export function getStockWithMeta(symbol: string, options?: RequestOptions): Promise<WithMeta<StockSummary>> {
+  return apiClient.getWithMeta<StockSummary>(`/stocks/${encodeURIComponent(symbol)}`, {
+    timeoutMs: 20000,
+    ...options,
+  })
+}
+
+/** One year of daily bars (`/stocks/<symbol>/history`). */
+export function getStockHistory(symbol: string, options?: RequestOptions): Promise<WithMeta<StockHistoryPayload>> {
+  return apiClient.getWithMeta<StockHistoryPayload>(`/stocks/${encodeURIComponent(symbol)}/history`, {
+    timeoutMs: 25000,
+    ...options,
+  })
+}
+
+/** The whole tracked universe (names, sectors, and prices when the provider returned them). */
+export async function getUniverse(options?: RequestOptions): Promise<WithMeta<StockSummary[]>> {
+  const { data, meta } = await apiClient.getWithMeta<StocksPayload | StockSummary[]>('/stocks?limit=200', {
+    timeoutMs: 25000,
+    ...options,
+  })
+  return { data: extractArray<StockSummary>(data, ['stocks', 'data', 'results']), meta }
 }

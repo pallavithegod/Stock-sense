@@ -10,6 +10,13 @@ export function formatPercent(value: unknown, fallback = '--') {
   return `${num >= 0 ? '+' : ''}${num.toFixed(2)}%`
 }
 
+/** A 0-1 share as a percentage without a sign, e.g. 0.8 -> "80.0%". */
+export function formatRate(value: unknown, fallback = '--') {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return `${(num * 100).toFixed(1)}%`
+}
+
 export function formatDate(value: unknown, fallback = '--') {
   if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return fallback
   const date = new Date(value)

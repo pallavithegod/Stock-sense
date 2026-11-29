@@ -30,6 +30,19 @@ export type PredictionRow = {
   fingerprint?: string
   idempotency_key?: string
   source?: string
+  forecast_kind?: string
+  risk_basis?: string
+  expected_volatility_pct?: number
+  annualized_volatility_pct?: number
+  range_nominal_coverage?: number
+  range_low?: number
+  range_high?: number
+  range_low_pct?: number
+  range_high_pct?: number
+  range_90_low?: number
+  range_90_high?: number
+  range_90_low_pct?: number
+  range_90_high_pct?: number
   prediction?: {
     confidence?: number
     current_price?: number

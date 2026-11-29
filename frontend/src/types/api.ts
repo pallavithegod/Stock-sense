@@ -15,4 +15,6 @@ export type RequestOptions = {
   signal?: AbortSignal
   timeoutMs?: number
   unwrapData?: boolean
+  /** HTTP error statuses whose JSON body is still a valid status payload (for example 503 "unavailable"). */
+  acceptStatuses?: number[]
 }

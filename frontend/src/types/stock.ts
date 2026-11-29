@@ -20,3 +20,24 @@ export type StockSummary = {
   signal?: string
   confidence?: number
 }
+
+export type StockBar = {
+  timestamp: string
+  open?: number
+  high?: number
+  low?: number
+  close: number
+  volume?: number
+}
+
+/** `/stocks/<symbol>/history`. `stale`, `synthetic` and `demo` come from the provider response. */
+export type StockHistoryPayload = {
+  symbol: string
+  prices: StockBar[]
+  data_quality?: string
+  provider?: string | null
+  fetched_at?: string | null
+  stale?: boolean
+  synthetic?: boolean
+  demo?: boolean
+}

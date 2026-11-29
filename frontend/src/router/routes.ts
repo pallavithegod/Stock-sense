@@ -7,12 +7,15 @@ export type AppRoute = {
 }
 
 export const appRoutes: AppRoute[] = [
+  // Order and labels follow the legacy NEXUS AI Quantum navigation. Stocks is a newer page, kept at the end.
   { id: 'dashboard', label: 'Dashboard', path: '/' },
-  { id: 'stocks', label: 'Stocks', path: '/stocks' },
-  { id: 'portfolio', label: 'Portfolio', path: '/portfolio' },
+  { id: 'analytics', label: 'Analytics', path: '/analytics' },
   { id: 'predictions', label: 'Predictions', path: '/predictions' },
+  { id: 'portfolio', label: 'Portfolio', path: '/portfolio' },
+  { id: 'alerts', label: 'Alerts', path: '/alerts' },
   { id: 'news', label: 'News', path: '/news' },
-  { id: 'research', label: 'Research', path: '/research' },
+  { id: 'research', label: 'Research AI', path: '/research' },
+  { id: 'stocks', label: 'Stocks', path: '/stocks' },
 ]
 
 const routeByPath = new Map(appRoutes.map((route) => [route.path, route]))

@@ -1,0 +1,314 @@
+/*
+ * Glue between the verbatim legacy stylesheets and the React app.
+ * Nothing here restyles the legacy design; it only fills gaps React introduces.
+ */
+
+html,
+#root {
+  background: var(--bg-primary, #0a0b0d);
+}
+
+/* ---------------------------------------------------------------- source tags
+ * Tiny label next to any value that is not a real backend result. It tells the reader whether a
+ * figure is live, cached, an estimate, illustrative (demo) or not available.
+ */
+.nx-tag.data-status {
+  min-height: 0;
+  height: 14px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: var(--font-family, 'Segoe UI', sans-serif);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 12px;
+  vertical-align: middle;
+  text-transform: uppercase;
+  white-space: nowrap;
+  gap: 3px;
+}
+.nx-tag.data-status-live {
+  color: #39ff14;
+}
+.nx-tag.data-status-cached {
+  color: #ffcc00;
+}
+.nx-tag.data-status-estimated {
+  color: #66b3ff;
+}
+.nx-tag.data-status-demo {
+  color: #ff66cc;
+  border-style: dotted;
+}
+.nx-tag.data-status-unavailable {
+  color: #9aa4af;
+  border-style: dashed;
+}
+body.light-theme .nx-tag.data-status-live {
+  color: #087f23;
+}
+body.light-theme .nx-tag.data-status-estimated {
+  color: #0b5cad;
+}
+body.light-theme .nx-tag.data-status-demo {
+  color: #a3176f;
+}
+body.light-theme .nx-tag.data-status-unavailable {
+  color: #5f6b76;
+}
+
+/* Legend explaining the tags, shown once at the bottom of the sidebar. */
+.nx-tag-legend {
+  display: grid;
+  gap: 4px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.nx-tag-legend div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nx-tag-legend .nx-tag.data-status {
+  margin-left: 0;
+}
+
+/* ---------------------------------------------------------------- shell */
+.nx-skip-link {
+  position: absolute;
+  top: -40px;
+  left: 8px;
+  z-index: 100000;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background: var(--electric-yellow, #ffff00);
+  color: #000;
+  font-weight: 700;
+  text-decoration: none;
+}
+.nx-skip-link:focus {
+  top: 8px;
+}
+.nav-link:focus-visible,
+.theme-toggle:focus-visible,
+.user-profile:focus-visible,
+.btn-detail:focus-visible,
+.search-box input:focus-visible,
+.nx-cockpit button:focus-visible,
+.nx-research button:focus-visible {
+  outline: 2px solid var(--electric-yellow, #ffff00);
+  outline-offset: 2px;
+}
+.dashboard-area:focus {
+  outline: none;
+}
+.search-results.nx-open {
+  display: block;
+}
+.search-result-item.nx-active,
+.search-result-item:hover {
+  background: rgba(0, 255, 255, 0.08);
+}
+.nx-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Buttons rendered as <button> where the legacy page used clickable <div>s or rows. */
+button.nx-row-button {
+  all: unset;
+  cursor: pointer;
+}
+tr.nx-click {
+  cursor: pointer;
+}
+
+/* Chart.js needs a sized parent; the legacy card height already provides it. */
+.nx-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: calc(100% - 24px);
+}
+.nx-chart-wrap canvas {
+  height: 100% !important;
+}
+.nx-chart-empty {
+  display: flex;
+  height: calc(100% - 24px);
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* Cockpit and research desk render inside the dashboard area instead of a full window. */
+.nx-cockpit,
+.nx-research {
+  position: relative;
+  margin: -12px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.nx-research {
+  min-height: 860px;
+}
+.nx-research .nx-lost {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #6b7280;
+  font-size: 11px;
+}
+
+/* Current (non-legacy) feature panels shown inside a legacy tab. */
+.nx-current-section {
+  margin-top: 1.2rem;
+}
+
+/* ---------------------------------------------------------------- preloader */
+.nx-preloader-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fa-spin,
+  .loading::after {
+    animation: none !important;
+  }
+  .nx-preloader-hidden {
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------- isolation
+ * The cockpit and research desk were separate pages (the desk ran in an iframe), so the main
+ * legacy sheet never applied to them. Reset everything inside them to browser defaults; their own
+ * scoped sheets (unlayered, so stronger than this layer) then style them as before. SVG content is
+ * excluded so presentation attributes (fill, stroke) still work.
+ */
+@layer nx-isolate {
+  .nx-cockpit *:not(svg, svg *),
+  .nx-research *:not(svg, svg *) {
+    all: revert;
+  }
+}
+
+/* Unlayered copies of the helpers the source tags need, so the isolation layer cannot remove them. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.nx-tag.data-status {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid currentColor;
+  background: transparent;
+  cursor: help;
+}
+.nx-chart-wrap {
+  display: block;
+}
+
+/* Analytics cockpit: full window, like the standalone legacy page. */
+.nx-cockpit.nx-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  margin: 0;
+  border-radius: 0;
+  overflow: auto;
+}
+
+/* Research desk: same height the legacy app gave its iframe (800px), with its own scrolling. */
+.nx-research .app-shell {
+  height: 860px;
+}
+
+/* ---------------------------------------------------------------- small screens
+ * The legacy sheet only hid the sidebar below 768px; its fixed 48px header overflowed and the
+ * content scrolled inside a fixed-height pane. These rules keep the legacy look but make it usable.
+ */
+@media (max-width: 768px) {
+  .header {
+    position: sticky;
+    height: auto;
+  }
+  .header-controls {
+    position: relative;
+    z-index: 5;
+  }
+  .header-content {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px;
+  }
+  .header .nav {
+    order: 3;
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .header .nav-link {
+    flex: 0 0 auto;
+  }
+  .header-controls {
+    margin-left: auto;
+  }
+  .header .search-box {
+    width: 150px;
+  }
+  .main-content {
+    height: auto;
+    margin-top: 0;
+  }
+  .dashboard-area {
+    overflow: visible;
+    padding: 12px;
+  }
+  .table-card,
+  .table-container,
+  .predictions-table {
+    overflow-x: auto;
+  }
+  .nx-research,
+  .nx-research .app-shell {
+    overflow-x: auto;
+  }
+  .nx-research .app-shell {
+    min-width: 960px;
+  }
+  .nx-cockpit.nx-fullscreen .main-container {
+    min-width: 960px;
+  }
+}
+
+/* Single-column grids on phones. In the earliest layer, because the legacy sheet sets some of these
+ * grids with !important, and for important declarations the earliest cascade layer wins. */
+@layer nx-override {
+  @media (max-width: 768px) {
+    .charts-grid,
+    .metrics-row,
+    .portfolio-controls,
+    .metrics-grid {
+      grid-template-columns: 1fr !important;
+    }
+  }
+}

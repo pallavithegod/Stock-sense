@@ -1,1 +1,10 @@
-export type AppPage = 'dashboard' | 'stocks' | 'portfolio' | 'predictions' | 'news' | 'research'
+export type AppPage =
+  | 'dashboard'
+  | 'stocks'
+  | 'analytics'
+  | 'portfolio'
+  | 'predictions'
+  | 'alerts'
+  | 'news'
+  | 'research'
+

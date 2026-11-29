@@ -1,6 +1,8 @@
 export type NewsArticle = {
   title: string
   description?: string
+  summary?: string
+  image?: string | null
   url?: string
   link?: string
   source?: string

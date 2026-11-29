@@ -4,6 +4,8 @@ type AnyRecord = Record<string, unknown>
 const DISPLAY_HORIZON = '6m'
 
 function toNumber(value: unknown): number | undefined {
+  // Number(null) is 0 and Number('') is 0; neither is a real value.
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return undefined
   const num = Number(value)
   return Number.isFinite(num) ? num : undefined
 }
@@ -69,6 +71,22 @@ export type PredictionViewRow = {
   synthetic?: boolean
   demo?: boolean
   fingerprint?: string
+  asOf?: string
+  /** Present for volatility-range rows. Percent and price values are estimates, not quotes. */
+  forecast?: {
+    expectedVolatilityPct?: number
+    annualizedVolatilityPct?: number
+    nominalCoverage?: number
+    lowPct?: number
+    highPct?: number
+    lowPrice?: number
+    highPrice?: number
+    low90Pct?: number
+    high90Pct?: number
+    low90Price?: number
+    high90Price?: number
+    riskBasis?: string
+  }
 }
 
 export function normalizePredictionRow(row: PredictionRow): PredictionViewRow {
@@ -145,13 +163,45 @@ export function normalizePredictionRow(row: PredictionRow): PredictionViewRow {
     synthetic: row.is_synthetic === true,
     demo: row.is_demo === true,
     fingerprint: toText(row.fingerprint ?? row.idempotency_key),
+    asOf: toText(row.as_of),
+    forecast: normalizeForecastFields(row),
+  }
+}
+
+function normalizeForecastFields(row: PredictionRow): PredictionViewRow['forecast'] {
+  if (row.forecast_kind !== 'volatility_range') return undefined
+  return {
+    expectedVolatilityPct: toNumber(row.expected_volatility_pct),
+    annualizedVolatilityPct: toNumber(row.annualized_volatility_pct),
+    nominalCoverage: toNumber(row.range_nominal_coverage),
+    lowPct: toNumber(row.range_low_pct),
+    highPct: toNumber(row.range_high_pct),
+    lowPrice: toNumber(row.range_low),
+    highPrice: toNumber(row.range_high),
+    low90Pct: toNumber(row.range_90_low_pct),
+    high90Pct: toNumber(row.range_90_high_pct),
+    low90Price: toNumber(row.range_90_low),
+    high90Price: toNumber(row.range_90_high),
+    riskBasis: toText(row.risk_basis),
   }
 }
 
 export type LivePredictionView = {
   symbol: string
   price?: number
-  horizons: Array<{ label: string; target?: number; returnPercent?: number }>
+  status?: string
+  reason?: string
+  horizons: Array<{
+    label: string
+    target?: number
+    returnPercent?: number
+    /** Volatility-range horizons carry an 80% range instead of a target. */
+    rangeLow?: number
+    rangeHigh?: number
+    rangeLowPct?: number
+    rangeHighPct?: number
+    nominalCoverage?: number
+  }>
   momentum?: string
   volatility?: string
 }
@@ -159,24 +209,29 @@ export type LivePredictionView = {
 export function normalizeLivePrediction(payload: LivePrediction | null): LivePredictionView | null {
   if (!payload) return null
   const data: AnyRecord = isRecord(payload.data) ? payload.data : (payload as unknown as AnyRecord)
-  const predictions = isRecord(data.predictions) ? data.predictions : {}
-
-  const horizons = Object.entries(predictions).map(([label, value]) => {
+  // The backend serves `horizons` (range horizons); older payloads used `predictions`.
+  const source = isRecord(data.horizons) ? data.horizons : isRecord(data.predictions) ? data.predictions : {}
+  const horizons = Object.entries(source).map(([label, value]) => {
     const item = isRecord(value) ? value : {}
     return {
       label,
       target: toNumber(item.target_price),
       returnPercent: toNumber(item.return_percent),
+      rangeLow: toNumber(item.range_low),
+      rangeHigh: toNumber(item.range_high),
+      rangeLowPct: toNumber(item.range_low_pct),
+      rangeHighPct: toNumber(item.range_high_pct),
+      nominalCoverage: toNumber(item.nominal_coverage),
     }
   })
-
   const market = isRecord(data.market_conditions) ? data.market_conditions : {}
-
   return {
     symbol: toText(data.symbol ?? payload.symbol) ?? 'UNKNOWN',
     price: toNumber(data.current_price ?? payload.current_price),
+    status: toText(data.status),
+    reason: toText(data.reason),
     horizons,
-    momentum: toText(market.momentum),
-    volatility: toText(market.volatility_level),
+    momentum: toText(data.momentum) ?? toText(market.momentum),
+    volatility: toText(data.volatility) ?? toText(market.volatility_level),
   }
 }

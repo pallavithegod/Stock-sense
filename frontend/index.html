@@ -4,10 +4,36 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>StockSense</title>
+    <title>NEXUS AI Quantum - Revolutionary Financial Dashboard</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!--
+        Static copy of the legacy loader so it shows before the JavaScript bundle runs.
+        React replaces it on mount with the same markup (src/legacy/Preloader.tsx), which then
+        reports real start-up progress. Styles are inline because no stylesheet has loaded yet.
+      -->
+      <div
+        style="position:fixed; top:0; left:0; width:100%; height:100%; background:#0a0b0d; z-index:99999; display:flex; flex-direction:column; align-items:center; justify-content:center;"
+      >
+        <div style="text-align:center;">
+          <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="#00ffff" stroke-width="2" style="margin-bottom:25px;" aria-hidden="true">
+            <circle cx="12" cy="12" r="1.8" fill="#00ffff" />
+            <ellipse cx="12" cy="12" rx="10" ry="4" />
+            <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)" />
+            <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)" />
+          </svg>
+          <h1 style="color:white; font-family:sans-serif; letter-spacing:8px; font-weight:200; margin:0 0 30px;">NEXUS AI QUANTUM</h1>
+          <div style="width:320px; height:6px; background:rgba(255,255,255,0.05); position:relative; overflow:hidden; border-radius:3px; box-shadow:0 0 15px rgba(0,255,255,0.2); margin:0 auto;">
+            <div style="width:10%; height:100%; background:linear-gradient(90deg, #ff0055, #ffcc00, #39ff14, #00ffff); position:absolute; top:0; left:0; box-shadow:0 0 10px #00ffff;"></div>
+          </div>
+          <p style="color:#6e7681; margin-top:15px; font-size:10px; text-transform:uppercase; letter-spacing:2px; font-family:sans-serif;">Syncing Neural Interface...</p>
+          <div style="margin-top:40px; color:rgba(255,255,255,0.3); font-size:11px; font-family:'Courier New', monospace; letter-spacing:1px;">
+            DEVELOPED BY <span style="color:#00ffff; font-weight:bold;">AVINASH JAIN</span>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

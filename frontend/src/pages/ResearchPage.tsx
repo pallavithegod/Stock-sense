@@ -1,17 +1,20 @@
 import { useCallback, useState } from 'react'
-import { getEmotionalState, getFuturesAnalysis, getResearch } from '../api/news'
+import { getEmotionalState, getFuturesAnalysis, getResearchWithMeta } from '../api/news'
+import { DataStatus } from '../components/DataStatus'
 import { MetricCard } from '../components/MetricCard'
 import { SectionHeader } from '../components/SectionHeader'
 import { StatePanel } from '../components/StatePanel'
 import { useQuery } from '../query/useQuery'
+import { statusFromProvenance } from '../utils/dataStatus'
 import { formatNumber, formatPercent } from '../utils/format'
+import { normalizeInsight } from './research/researchView'
 import { FuturesPanel, InsightCard, KeyValuePanel, ReportCard } from './research/ResearchPresentation'
 import { asRecord } from './research/researchView'
 
 export function ResearchPage() {
   const [symbol, setSymbol] = useState('')
   const [submittedSymbol, setSubmittedSymbol] = useState('')
-  const loadResearch = useCallback((signal: AbortSignal) => getResearch({ signal }), [])
+  const loadResearch = useCallback((signal: AbortSignal) => getResearchWithMeta({ signal }), [])
   const loadEmotional = useCallback(
     (signal: AbortSignal) => getEmotionalState(submittedSymbol, { signal }),
     [submittedSymbol],
@@ -41,10 +44,12 @@ export function ResearchPage() {
     staleMs: 60_000,
   })
 
-  const reports = research.data?.researchreports ?? []
-  const insights = research.data?.aiinsights ?? []
-  const performance = research.data?.model_performance ?? {}
-  const liveStats = research.data?.live_stats ?? {}
+  const researchData = research.data?.data
+  const reports = researchData?.researchreports ?? []
+  const insights = (researchData?.aiinsights ?? []).map(normalizeInsight)
+  const performance = researchData?.model_performance ?? {}
+  const liveStats = researchData?.live_stats ?? {}
+  const researchStatus = insights.length || reports.length ? statusFromProvenance(research.data?.meta?.provenance) : 'unavailable'
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -97,7 +102,7 @@ export function ResearchPage() {
             ) : (
               <StatePanel
                 title="No reports yet"
-                description={research.data?.message ?? 'Run predictions to populate research reports.'}
+                description={researchData?.message ?? 'Run predictions to populate research reports.'}
               />
             )}
           </div>
@@ -140,7 +145,7 @@ export function ResearchPage() {
 
       <div className="mt-5 grid gap-4 xl:grid-cols-3">
         <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5 xl:col-span-2">
-          <SectionHeader eyebrow="Insights" title="AI insight stream" />
+          <SectionHeader action={research.loading ? undefined : <DataStatus detail="Generated from the published volatility forecasts and scorecard. It describes how large moves may be, not their direction." status={researchStatus} />} eyebrow="Insights" title="Insight stream" />
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {insights.length ? (
               insights.map((insight, index) => <InsightCard insight={insight} key={`${insight.insight}-${index}`} />)
