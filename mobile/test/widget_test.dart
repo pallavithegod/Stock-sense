@@ -6,7 +6,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('StockSense shell renders Groww-style tabs', (tester) async {
-    SharedPreferences.setMockInitialValues({'is_logged_in': true});
+    SharedPreferences.setMockInitialValues({
+      'has_seen_onboarding': true,
+      'is_logged_in': true,
+    });
     final prefs = await SharedPreferences.getInstance();
 
     await tester.pumpWidget(StockSenseApp(prefs: prefs, autoBootstrap: false));

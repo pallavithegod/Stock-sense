@@ -302,46 +302,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           Text(
-            'Tap a preset below to switch between your Render cloud backend and your Local PC Wi-Fi backend (192.168.0.159:5000).',
+            'StockSense Production API endpoint and authentication tokens.',
             style: TextStyle(color: Groww.mutedOf(context), height: 1.45),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () async {
-                    base.text = AppState.renderApiBase;
-                    await context.read<AppState>().saveConnection(
-                      baseUrl: AppState.renderApiBase,
-                      accessToken: access.text,
-                      demoToken: demo.text,
-                    );
-                    if (mounted) {
-                      setState(() => message = 'Switched to Render Cloud!');
-                    }
-                  },
-                  child: const Text('Use Render Cloud'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () async {
-                    base.text = AppState.localApiBase;
-                    await context.read<AppState>().saveConnection(
-                      baseUrl: AppState.localApiBase,
-                      accessToken: access.text,
-                      demoToken: demo.text,
-                    );
-                    if (mounted) {
-                      setState(() => message = 'Switched to Local PC Wi-Fi!');
-                    }
-                  },
-                  child: const Text('Use Local PC'),
-                ),
-              ),
-            ],
           ),
           const SizedBox(height: 16),
           TextField(

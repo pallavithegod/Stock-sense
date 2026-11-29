@@ -13,7 +13,7 @@ import '../utils/jsonx.dart';
 class AppState extends ChangeNotifier {
   AppState(this._prefs)
     : client = ApiClient(
-        baseUrl: _prefs.getString('api_base') ?? defaultApiBase(),
+        baseUrl: _resolveInitialBase(_prefs),
         accessToken: _prefs.getString('access_token'),
         demoToken: _prefs.getString('demo_token'),
       ) {
@@ -21,9 +21,23 @@ class AppState extends ChangeNotifier {
     _loadLocalPrefs();
   }
 
+  static String _resolveInitialBase(SharedPreferences prefs) {
+    final saved = prefs.getString('api_base');
+    if (saved == null ||
+        saved.trim().isEmpty ||
+        saved.contains('192.168.') ||
+        saved.contains('127.0.0.1') ||
+        saved.contains('10.0.2.2')) {
+      return defaultApiBase();
+    }
+    return saved;
+  }
+
   final SharedPreferences _prefs;
   final ApiClient client;
   late final StockSenseApi api;
+  Timer? _liveTimer;
+  bool _liveBusy = false;
 
   static const List<String> _defaultWatchlist = [
     'RELIANCE',
@@ -35,13 +49,12 @@ class AppState extends ChangeNotifier {
   ];
 
   static const String renderApiBase = 'https://stock-sense-vf4s.onrender.com/api/v1';
-  static const String localApiBase = 'http://192.168.0.159:5000/api/v1';
 
+  bool hasSeenOnboarding = false;
   bool isLoggedIn = false;
   String? userName;
   String? userEmail;
   String? userPhotoUrl;
-  String? connectionNote;
 
   Set<String> watchlist = {..._defaultWatchlist};
   List<UserPriceAlert> customAlerts = [];
@@ -54,6 +67,7 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> allocation = {};
 
   void _loadLocalPrefs() {
+    hasSeenOnboarding = _prefs.getBool('has_seen_onboarding') ?? false;
     isLoggedIn = _prefs.getBool('is_logged_in') ?? false;
     userName = _prefs.getString('user_name');
     userEmail = _prefs.getString('user_email');
@@ -81,6 +95,12 @@ class AppState extends ChangeNotifier {
         }
       } catch (_) {}
     }
+  }
+
+  Future<void> completeOnboarding() async {
+    hasSeenOnboarding = true;
+    await _prefs.setBool('has_seen_onboarding', true);
+    notifyListeners();
   }
 
   Future<void> setSignedInUser({
@@ -232,6 +252,33 @@ class AppState extends ChangeNotifier {
     await refreshAll();
     bootstrapping = false;
     notifyListeners();
+    _liveTimer?.cancel();
+    _liveTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      refreshLive();
+    });
+  }
+
+  Future<void> refreshLive() async {
+    if (_liveBusy || bootstrapping) return;
+    _liveBusy = true;
+    try {
+      final snap = await api.dashboard();
+      dashboard = snap;
+      if (snap.positions.isNotEmpty) holdings = snap.positions;
+      if (snap.accountMetrics.isNotEmpty) accountMetrics = snap.accountMetrics;
+      globalError = null;
+      notifyListeners();
+    } catch (_) {
+      // Keep last good live quotes on transient background tick errors
+    } finally {
+      _liveBusy = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> saveConnection({
@@ -254,27 +301,9 @@ class AppState extends ChangeNotifier {
   Future<void> refreshAll() async {
     refreshing = true;
     globalError = null;
-    connectionNote = null;
     notifyListeners();
     try {
       await _fetchAllData();
-      if (dashboard == null && stocks.isEmpty && apiBase != localApiBase) {
-        // Fallback to local Wi-Fi backend if Render is unavailable/timing out
-        final previous = apiBase;
-        client.update(baseUrl: localApiBase);
-        try {
-          await _fetchAllData();
-          if (dashboard != null || stocks.isNotEmpty) {
-            globalError = null;
-            connectionNote =
-                'Connected to Local PC ($localApiBase) because Render timed out.';
-          } else {
-            client.update(baseUrl: previous);
-          }
-        } catch (_) {
-          client.update(baseUrl: previous);
-        }
-      }
     } catch (error) {
       globalError = error.toString();
     } finally {

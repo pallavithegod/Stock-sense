@@ -169,7 +169,7 @@ class _AppShellState extends State<AppShell> {
               ),
               _DrawerTile(
                 icon: Icons.style_rounded,
-                label: 'News Swipe (Tinder Feed)',
+                label: 'Smart News Swipe',
                 selected: index == 2,
                 onTap: () {
                   Navigator.pop(context);
@@ -240,31 +240,46 @@ class _AppShellState extends State<AppShell> {
                 value: app.marketReminderEnabled,
                 onChanged: (v) => app.setMarketReminder(v),
               ),
-              ListTile(
-                dense: true,
-                leading: Icon(
-                  dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                  color: Groww.green,
-                ),
-                title: const Text(
-                  'Appearance',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                ),
-                trailing: SegmentedButton<ThemeMode>(
-                  showSelectedIcon: false,
-                  style: ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    textStyle: WidgetStateProperty.all(
-                      const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                          color: Groww.green,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 12),
+                        const Text(
+                          'Appearance',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                      ],
                     ),
-                  ),
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.light, label: Text('L')),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('D')),
-                    ButtonSegment(value: ThemeMode.system, label: Text('A')),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ThemeMode>(
+                        showSelectedIcon: false,
+                        style: ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                          textStyle: WidgetStateProperty.all(
+                            const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        segments: const [
+                          ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                          ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                          ButtonSegment(value: ThemeMode.system, label: Text('Auto')),
+                        ],
+                        selected: {app.themeMode},
+                        onSelectionChanged: (set) => app.setThemeMode(set.first),
+                      ),
+                    ),
                   ],
-                  selected: {app.themeMode},
-                  onSelectionChanged: (set) => app.setThemeMode(set.first),
                 ),
               ),
             ],

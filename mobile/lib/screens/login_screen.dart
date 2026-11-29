@@ -62,7 +62,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final msg = e.toString();
       setState(() {
         error = msg.contains('ApiException: 10') || msg.contains('DEVELOPER_ERROR')
-            ? 'Google Sign-In needs your Android SHA-1 added in Firebase Console (package: stocksense.v1). Tap "Continue as Guest" below to enter now.'
+            ? 'Google Sign-In needs your Android SHA-1 added in Firebase Console (stocksense.v1). Tap "Continue as Guest" to enter now.'
             : 'Google Sign-In failed: $msg';
         loading = false;
       });
@@ -73,80 +73,128 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final muted = Groww.mutedOf(context);
+    final text = Groww.textOf(context);
 
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
           child: Column(
             children: [
-              const Spacer(),
-              Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  color: Groww.green.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: const Icon(
-                  Icons.trending_up_rounded,
-                  color: Groww.green,
-                  size: 40,
-                ),
+              Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: Groww.green.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.trending_up_rounded,
+                      color: Groww.green,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'StockSense',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      color: text,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 20),
+              const Spacer(),
               Text(
-                'StockSense',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: 32,
+                'Start Your Journey',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  color: text,
+                  letterSpacing: -0.5,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
-                'Live NSE/BSE market intelligence, AI signals & smart news',
+                'Sign in and explore live NSE/BSE markets with ease.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: muted, fontSize: 14, height: 1.4),
+                style: TextStyle(color: muted, fontSize: 14),
               ),
               const SizedBox(height: 28),
               if (error != null) ErrorBanner(error),
               SizedBox(
                 width: double.infinity,
                 height: 52,
-                child: FilledButton.icon(
+                child: OutlinedButton(
                   onPressed: loading ? null : _signInWithGoogle,
-                  icon: loading
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.login_rounded),
-                  label: Text(
-                    loading ? 'Signing in...' : 'Continue with Google',
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Groww.cardOf(context),
+                    side: BorderSide(color: Groww.lineOf(context)),
+                    shape: const StadiumBorder(),
                   ),
+                  child: loading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 22,
+                              height: 22,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: Groww.green.withValues(alpha: 0.14),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Text(
+                                'G',
+                                style: TextStyle(
+                                  color: Groww.green,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Sign in with Google',
+                              style: TextStyle(
+                                color: text,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                height: 48,
-                child: OutlinedButton(
+                height: 52,
+                child: FilledButton(
                   onPressed: loading
                       ? null
                       : () => app.setSignedInUser(
                             name: 'Guest Trader',
-                            email: 'guest@stocksense.local',
+                            email: 'guest@stocksense.app',
                           ),
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
                   child: const Text('Continue as Guest'),
                 ),
               ),
               const Spacer(),
               Text(
-                'NSE/BSE Paper Trading & Analytics · 9:00 AM IST Alerts',
-                style: TextStyle(color: muted, fontSize: 12),
+                'By continuing, you agree to StockSense Terms & Privacy Policy.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 11),
               ),
             ],
           ),

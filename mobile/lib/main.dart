@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'screens/login_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
@@ -51,7 +52,9 @@ class StockSenseApp extends StatelessWidget {
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: app.themeMode,
-          home: app.isLoggedIn ? const AppShell() : const LoginScreen(),
+          home: !app.hasSeenOnboarding
+              ? const OnboardingScreen()
+              : (app.isLoggedIn ? const AppShell() : const LoginScreen()),
         ),
       ),
     );

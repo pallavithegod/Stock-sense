@@ -11,8 +11,8 @@ class ApiClient {
     : dio = Dio(
         BaseOptions(
           baseUrl: baseUrl.replaceAll(RegExp(r'/$'), ''),
-          connectTimeout: const Duration(seconds: 30),
-          receiveTimeout: const Duration(seconds: 40),
+          connectTimeout: const Duration(seconds: 55),
+          receiveTimeout: const Duration(seconds: 55),
           headers: const {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
@@ -65,30 +65,51 @@ class ApiClient {
   }
 
   Future<dynamic> _send(Future<Response<dynamic>> Function() run) async {
-    try {
-      final response = await run();
-      final payload = response.data;
-      if (payload is Map && payload['success'] == false) {
-        throw ApiException(payload['error']?.toString() ?? 'Request failed');
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final response = await run();
+        final payload = response.data;
+        if (payload is Map && payload['success'] == false) {
+          throw ApiException(payload['error']?.toString() ?? 'Request failed');
+        }
+        if (payload is Map && payload.containsKey('data')) {
+          return payload['data'];
+        }
+        return payload;
+      } on DioException catch (error) {
+        final status = error.response?.statusCode ?? 0;
+        final transient = status == 502 ||
+            status == 503 ||
+            status == 504 ||
+            error.type == DioExceptionType.connectionTimeout ||
+            error.type == DioExceptionType.receiveTimeout ||
+            error.type == DioExceptionType.connectionError;
+        if (attempt == 0 && transient) {
+          await Future.delayed(const Duration(milliseconds: 2200));
+          continue;
+        }
+        throw ApiException(_messageFor(error));
       }
-      if (payload is Map && payload.containsKey('data')) {
-        return payload['data'];
-      }
-      return payload;
-    } on DioException catch (error) {
-      throw ApiException(_messageFor(error));
     }
+    throw ApiException('Unable to reach StockSense market server.');
   }
 
   String _messageFor(DioException error) {
+    final status = error.response?.statusCode;
     final data = error.response?.data;
     if (data is Map && data['error'] != null) return data['error'].toString();
+    if (status == 502 || status == 503 || status == 504) {
+      return 'Market server is waking up. Please wait a few seconds and pull to refresh.';
+    }
     if (error.type == DioExceptionType.connectionTimeout ||
         error.type == DioExceptionType.receiveTimeout) {
-      return 'The StockSense API took too long to respond.';
+      return 'Market server is warming up. Please pull to refresh in a moment.';
     }
     if (error.type == DioExceptionType.connectionError) {
-      return 'Cannot reach the StockSense API at ${dio.options.baseUrl}. Start Flask on port 5000, or set a production API URL in You → Settings.';
+      return 'No internet connection or server unreachable. Pull to refresh.';
+    }
+    if (data is String && data.contains('<html')) {
+      return 'Server temporarily unavailable ($status). Please try again shortly.';
     }
     return error.message ?? 'Request failed';
   }

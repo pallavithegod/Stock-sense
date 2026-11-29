@@ -1,4 +1,3 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -27,9 +26,7 @@ class HomeScreen extends StatelessWidget {
         .map((s) => liveMap[s.symbol.toUpperCase()] ?? s)
         .toList();
 
-    final watchlist = allMerged
-        .where((s) => app.isWatched(s.symbol))
-        .toList();
+    final watchlist = allMerged.where((s) => app.isWatched(s.symbol)).toList();
     final displayWatchlist = watchlist.isNotEmpty
         ? watchlist
         : (app.dashboard?.topStocks.isNotEmpty == true
@@ -56,112 +53,85 @@ class HomeScreen extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'NSE · BSE Live',
-                      style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
-                    ),
-                    const Text(
-                      'StockSense',
-                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Groww.green.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '${app.stocks.length} stocks',
-                  style: const TextStyle(
-                    color: Groww.green,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (app.connectionNote != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: AppCard(
-                padding: const EdgeInsets.all(12),
-                borderColor: Groww.green,
-                child: Text(
-                  app.connectionNote!,
-                  style: const TextStyle(
-                    color: Groww.green,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ErrorBanner(app.globalError),
-          if (app.globalError != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: OutlinedButton.icon(
-                onPressed: () => app.saveConnection(
-                  baseUrl: AppState.localApiBase,
-                  accessToken: app.accessToken,
-                  demoToken: app.demoToken,
-                ),
-                icon: const Icon(Icons.wifi_rounded, size: 18),
-                label: const Text('Connect to Local PC (192.168.0.159:5000)'),
-              ),
-            ),
+          // Top live index pills (inspired by asset selector row)
           SizedBox(
-            height: 96,
+            height: 76,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: indices.isEmpty ? 2 : indices.length,
               separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) {
                 if (indices.isEmpty) {
-                  return const SizedBox(
-                    width: 160,
-                    child: AppCard(child: Text('Waiting for indices')),
+                  return SizedBox(
+                    width: 170,
+                    child: AppCard(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Loading indices...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Groww.mutedOf(context),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   );
                 }
                 final item = indices[index];
                 return SizedBox(
-                  width: 168,
+                  width: 172,
                   child: AppCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
                           item.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        const Spacer(),
-                        Text(
-                          number(item.price),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 16,
-                          ),
-                        ),
-                        Text(
-                          percent(item.changePercent),
                           style: TextStyle(
-                            color: Groww.pnl(item.changePercent),
+                            color: Groww.mutedOf(context),
+                            fontSize: 11,
                             fontWeight: FontWeight.w700,
-                            fontSize: 12,
                           ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Text(
+                              number(item.price),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              percent(item.changePercent),
+                              style: TextStyle(
+                                color: Groww.pnl(item.changePercent),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -171,164 +141,236 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _QuickAction(
-                  icon: Icons.newspaper_rounded,
-                  label: 'News',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: const Text('Market News')),
-                        body: const NewsScreen(),
-                      ),
+          ErrorBanner(app.globalError),
+          // Hero Balance Section (Image 4 style)
+          FadeSlideIn(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                children: [
+                  Text(
+                    'Total Portfolio Value',
+                    style: TextStyle(
+                      color: Groww.mutedOf(context),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickAction(
-                  icon: Icons.analytics_outlined,
-                  label: 'Research',
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ResearchScreen()),
+                  const SizedBox(height: 6),
+                  Text(
+                    money(current),
+                    style: const TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -1.2,
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickAction(
-                  icon: Icons.star_rounded,
-                  label: 'Watch (${app.watchlist.length})',
-                  onTap: () {
-                    if (displayWatchlist.isNotEmpty) {
-                      final first = displayWatchlist.first;
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => StockDetailScreen(
-                            symbol: first.symbol,
-                            seed: first,
+                  const SizedBox(height: 4),
+                  PnlText(pnl, percent: pnlPct),
+                  const SizedBox(height: 18),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      _SquareAction(
+                        icon: Icons.south_west_rounded,
+                        label: 'Buy',
+                        color: Groww.green,
+                        onTap: () => showTradeSheet(context, mode: 'buy'),
+                      ),
+                      _SquareAction(
+                        icon: Icons.north_east_rounded,
+                        label: 'Sell',
+                        color: Groww.red,
+                        onTap: () => showTradeSheet(context, mode: 'sell'),
+                      ),
+                      _SquareAction(
+                        icon: Icons.bolt_rounded,
+                        label: 'AI Insights',
+                        color: const Color(0xFF4F46E5),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ResearchScreen(),
                           ),
                         ),
-                      );
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _QuickAction(
-                  icon: Icons.notifications_active_outlined,
-                  label: 'Alerts (${app.alerts.length + app.customAlerts.length})',
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          '${app.customAlerts.length} custom price alerts active. Tap any stock to add one.',
+                      ),
+                      _SquareAction(
+                        icon: Icons.newspaper_rounded,
+                        label: 'News',
+                        color: const Color(0xFFF97316),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(title: const Text('Market News')),
+                              body: const NewsScreen(),
+                            ),
+                          ),
                         ),
                       ),
-                    );
-                  },
-                ),
+                    ],
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          AppCard(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Portfolio',
-                  style: TextStyle(
-                    color: Groww.mutedOf(context),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  money(current),
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                PnlText(pnl, percent: pnlPct, large: true),
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: SizedBox(
-                    height: 46,
-                    child: LineChart(
-                      LineChartData(
-                        minY: 0,
-                        maxY: 2,
-                        gridData: const FlGridData(show: false),
-                        titlesData: const FlTitlesData(show: false),
-                        borderData: FlBorderData(show: false),
-                        lineBarsData: [
-                          LineChartBarData(
-                            isCurved: true,
-                            color: Groww.pnl(pnl),
-                            barWidth: 2.4,
-                            dotData: const FlDotData(show: false),
-                            spots: const [
-                              FlSpot(0, 1.0),
-                              FlSpot(1, 1.05),
-                              FlSpot(2, 0.96),
-                              FlSpot(3, 1.18),
-                              FlSpot(4, 1.22),
-                              FlSpot(5, 1.31),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(child: _MiniStat('Invested', money(invested))),
-                    Expanded(
-                      child: _MiniStat('Holdings', '${app.holdings.length}'),
-                    ),
-                    Expanded(
-                      child: _MiniStat(
-                        'Alerts',
-                        '${app.alerts.length + app.customAlerts.length}',
-                      ),
-                    ),
-                  ],
-                ),
-              ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
+          // 2 side-by-side stat cards (Image 4 style with minimal colors)
           Row(
             children: [
               Expanded(
-                child: FilledButton(
-                  onPressed: () => showTradeSheet(context, mode: 'buy'),
-                  child: const Text('Buy'),
+                child: AppCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Invested Capital',
+                        style: TextStyle(
+                          color: Groww.mutedOf(context),
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        money(invested),
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Groww.green.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${app.holdings.length} holdings',
+                          style: const TextStyle(
+                            color: Groww.green,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: FilledButton(
-                  onPressed: () => showTradeSheet(context, mode: 'sell'),
-                  style: FilledButton.styleFrom(backgroundColor: Groww.red),
-                  child: const Text('Sell'),
+                child: AppCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'AI Signals Ready',
+                        style: TextStyle(
+                          color: Groww.mutedOf(context),
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${app.predictions.length} stocks',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF4F46E5).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${app.alerts.length + app.customAlerts.length} alerts',
+                          style: const TextStyle(
+                            color: Color(0xFF6366F1),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          // Sleek dark feature banner card (Image 4 style)
+          InkWell(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ResearchScreen()),
+            ),
+            borderRadius: BorderRadius.circular(20),
+            child: Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: Groww.green.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        RichText(
+                          text: const TextSpan(
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                            ),
+                            children: [
+                              TextSpan(
+                                text: 'AI ',
+                                style: TextStyle(color: Groww.greenDark),
+                              ),
+                              TextSpan(text: 'Market Pulse'),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Live NSE Signals · Volatility · Insights',
+                          style: TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    color: Groww.greenDark,
+                    size: 16,
+                  ),
+                ],
+              ),
+            ),
           ),
           if (movers.isNotEmpty) ...[
             const SizedBox(height: 18),
@@ -390,7 +432,7 @@ class HomeScreen extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           SectionLabel(
             'Your watchlist',
             action: Text(
@@ -403,7 +445,7 @@ class HomeScreen extends StatelessWidget {
           else if (displayWatchlist.isEmpty)
             const EmptyState(
               title: 'No stocks yet',
-              detail: 'Start the Flask API so the NSE/BSE universe can load.',
+              detail: 'Pull down to refresh live NSE/BSE prices.',
             )
           else
             ...displayWatchlist
@@ -428,8 +470,7 @@ class HomeScreen extends StatelessWidget {
           if (app.articles.isEmpty)
             const EmptyState(
               title: 'News is quiet',
-              detail:
-                  'Headlines appear when GNews or the cached feed responds.',
+              detail: 'Headlines appear when GNews responds.',
               icon: Icons.newspaper_outlined,
             )
           else
@@ -481,52 +522,47 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-class _QuickAction extends StatelessWidget {
-  const _QuickAction({
+class _SquareAction extends StatelessWidget {
+  const _SquareAction({
     required this.icon,
     required this.label,
+    required this.color,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
+  final Color color;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return AppCard(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+    return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
       child: Column(
         children: [
-          Icon(icon, color: Groww.green, size: 20),
-          const SizedBox(height: 4),
+          Container(
+            width: 58,
+            height: 54,
+            decoration: BoxDecoration(
+              color: Groww.cardOf(context),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Groww.lineOf(context)),
+            ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          const SizedBox(height: 6),
           Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              color: Groww.mutedOf(context),
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MiniStat extends StatelessWidget {
-  const _MiniStat(this.label, this.value);
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: TextStyle(color: Groww.mutedOf(context), fontSize: 12)),
-        const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
-      ],
     );
   }
 }
@@ -566,7 +602,10 @@ class _StockTile extends StatelessWidget {
                     ].whereType<String>().join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Groww.mutedOf(context), fontSize: 12),
+                    style: TextStyle(
+                      color: Groww.mutedOf(context),
+                      fontSize: 12,
+                    ),
                   ),
                 ],
               ),
@@ -579,7 +618,9 @@ class _StockTile extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: stock.price != null ? 14 : 12,
-                    color: stock.price != null ? Groww.textOf(context) : Groww.mutedOf(context),
+                    color: stock.price != null
+                        ? Groww.textOf(context)
+                        : Groww.mutedOf(context),
                   ),
                 ),
                 if (stock.changePercent != null)
