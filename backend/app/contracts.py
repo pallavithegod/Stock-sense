@@ -77,6 +77,7 @@ class StockDTO(ContractModel):
     symbol: str
     name: str | None = None
     exchange: str | None = None
+    sector: str | None = None
     display: str | None = None
     price: float | None = None
     current_price: float | None = None

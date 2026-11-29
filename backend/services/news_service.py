@@ -155,7 +155,7 @@ class NewsService:
         }
 
     def market_news(self) -> dict[str, Any]:
-        return self._fetch_articles("stock market OR finance OR economy")
+        return self._fetch_articles("NSE OR NIFTY OR SENSEX OR Indian stock market")
 
     def symbol_news(self, symbol: str) -> dict[str, Any]:
         normalized = self._normalize_symbol(symbol)
@@ -207,6 +207,7 @@ def _normalize_article(article: Any) -> dict[str, Any] | None:
         "title": title,
         "summary": article.get("description"),
         "url": url,
+        "image": article.get("image") if isinstance(article.get("image"), str) else None,
         "published_at": article.get("publishedAt"),
         "source": source if isinstance(source, str) else None,
     }

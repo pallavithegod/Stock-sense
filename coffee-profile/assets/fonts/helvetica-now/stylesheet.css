@@ -1,0 +1,7 @@
+@font-face {
+  font-family: "Helvetica Now Display";
+  src: local("Helvetica Neue"), local("Inter"), local("Segoe UI");
+  font-weight: 400 600;
+  font-style: normal;
+  font-display: swap;
+}

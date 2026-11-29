@@ -59,8 +59,10 @@ node_modules/
 .DS_Store
 Thumbs.db
 .vscode/
-DEPLOYMENT.md
+
 temporary_migrate_legacy_portfolio.py
 HANDOFF_TO_KIRO.md
 .kiro/
 *.migrate-lock
+
+mobile/android/app/google-services.json

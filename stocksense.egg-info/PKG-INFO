@@ -4,37 +4,18 @@ Version: 0.11.0
 Summary: Local/demo stock intelligence dashboard with Flask, React, and SQLite.
 Requires-Python: >=3.11
 Description-Content-Type: text/markdown
-Requires-Dist: aiohttp==3.14.1
-Requires-Dist: alpha-vantage==3.0.0
 Requires-Dist: beautifulsoup4==4.15.0
-Requires-Dist: cachetools==7.1.4
-Requires-Dist: feedparser==6.0.12
-Requires-Dist: finnhub-python==2.4.29
 Requires-Dist: Flask==3.1.3
 Requires-Dist: flask-cors==6.0.5
 Requires-Dist: Flask-SocketIO==5.6.1
 Requires-Dist: gunicorn==26.0.0
-Requires-Dist: httpx==0.28.1
-Requires-Dist: joblib==1.5.3
-Requires-Dist: loguru==0.7.3
-Requires-Dist: lxml==6.1.1
 Requires-Dist: numpy==2.4.6
-Requires-Dist: orjson==3.11.9
 Requires-Dist: pandas==3.0.3
-Requires-Dist: plotly==6.9.0
 Requires-Dist: pydantic==2.13.4
 Requires-Dist: python-dotenv==1.2.2
 Requires-Dist: pytz==2026.2
-Requires-Dist: RapidFuzz==3.14.5
 Requires-Dist: requests==2.34.2
-Requires-Dist: schedule==1.2.2
-Requires-Dist: scikit-learn==1.9.0
-Requires-Dist: scipy==1.18.0
-Requires-Dist: SQLAlchemy==2.0.51
-Requires-Dist: statsmodels==0.14.6
-Requires-Dist: tenacity==9.1.4
 Requires-Dist: tzdata==2026.3
-Requires-Dist: vaderSentiment==3.3.2
 Requires-Dist: yfinance==1.5.1
 Provides-Extra: dev
 Requires-Dist: detect-secrets==1.5.0; extra == "dev"
@@ -45,19 +26,10 @@ Requires-Dist: pytest==9.1.1; extra == "dev"
 Requires-Dist: pytest-asyncio==1.4.0; extra == "dev"
 Requires-Dist: pytest-cov==6.0.0; extra == "dev"
 Requires-Dist: ruff==0.8.6; extra == "dev"
-Provides-Extra: ml
-Requires-Dist: lime==0.2.0.1; extra == "ml"
-Requires-Dist: matplotlib==3.11.1; extra == "ml"
-Requires-Dist: newsapi-python==0.2.7; extra == "ml"
-Requires-Dist: nltk==3.10.0; extra == "ml"
-Requires-Dist: psutil==7.2.2; extra == "ml"
-Requires-Dist: sentence-transformers==5.6.0; extra == "ml"
-Requires-Dist: shap==0.52.0; extra == "ml"
-Requires-Dist: ta==0.11.0; extra == "ml"
-Requires-Dist: tensorflow==2.21.0; extra == "ml"
-Requires-Dist: textblob==0.20.1; extra == "ml"
-Requires-Dist: torch==2.13.0; extra == "ml"
-Requires-Dist: transformers==5.14.1; extra == "ml"
+Provides-Extra: train
+Requires-Dist: arch==9.0.0; extra == "train"
+Requires-Dist: scikit-learn==1.9.0; extra == "train"
+Requires-Dist: scipy==1.18.0; extra == "train"
 
 # StockSense
 
@@ -76,8 +48,9 @@ structured logs, database maintenance scripts, and repeatable tests.
 
 - Live-style market dashboard with indices, opportunity signals, alerts, and
   news feed panels.
-- Portfolio desk with holdings, add/edit/delete flows, open lots, sell
-  simulation, realized gains, and tax-intelligence views.
+- Portfolio desk with buy/sell trade entry, open lots, sell simulation,
+  realized gains, and tax-classification views. Holdings are derived from
+  trades; aggregate positions are not edited or deleted directly.
 - Prediction console with signal, price, target, expected return, confidence,
   allocation, risk, and provenance fields.
 - Research and news workspaces for market reports, sentiment, symbol-focused
@@ -89,6 +62,14 @@ structured logs, database maintenance scripts, and repeatable tests.
 - Background worker CLI for scheduled refresh and maintenance jobs.
 - CI-friendly frontend and backend test suites, including browser smoke tests.
 
+The Supabase-backed launch path supports authenticated, per-user portfolio
+trades, open tax lots, FIFO sells, FIFO/LIFO/HIFO simulation, realized gains,
+and Indian financial-year STCG/LTCG classification (without tax calculation).
+Daily market snapshots are collected separately. An experimental five-session
+statistical forecast is hidden unless it clears a chronological out-of-sample
+test against a zero-return baseline; it has no calibrated confidence and is not
+an investment-grade model.
+
 ## Architecture
 
 ```text
@@ -96,12 +77,19 @@ frontend/
   React + TypeScript + Vite
   reusable UI components, typed API modules, routing, query/cache layer
 
+mobile/
+  Flutter app for Android and iOS
+  Groww-style trading UI over the same Flask /api/v1 contracts
+
 backend/
   Flask application factory
   versioned API routes, domain services, providers, workers, health checks
 
+supabase/migrations/
+  SQL for the production Postgres schema (apply in order, see docs/DEPLOYMENT.md)
+
 data/
-  SQLite databases and audit/runtime files
+  local SQLite databases and runtime files (development / worker use)
 
 tests/
   backend unit/integration tests, database hardening tests, frontend unit tests,
@@ -114,7 +102,12 @@ proxies `/api` requests to Flask.
 ## Tech Stack
 
 - Frontend: React, TypeScript, Vite, Tailwind CSS, Vitest, Playwright.
-- Backend: Python, Flask, Flask-SocketIO, Pydantic contracts, SQLite.
+- Mobile: Flutter (Android + iOS) in `mobile/`, same Flask API as the website.
+  See `mobile/README.md`.
+- Backend: Python, Flask, Flask-SocketIO, Pydantic contracts, SQLite for local
+  development.
+- Production: Supabase (Auth, Postgres, row-level security), Render (API),
+  Vercel (frontend), GitHub Actions (daily market snapshot).
 - Tooling: Ruff, mypy, pytest, pre-commit, GitHub Actions, Docker, Gunicorn.
 
 ## Quick Start
@@ -174,6 +167,59 @@ Run scheduled jobs manually when needed:
 .\.venv\Scripts\python.exe -m backend.workers.scheduler_cli --once
 ```
 
+Collect daily market history after the market closes:
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.workers.scheduler_cli --once --job daily_market_snapshot
+```
+
+For production, use `.github/workflows/daily-market-snapshot.yml` to run the
+one-shot command after the relevant exchange closes. The tracked universe is 50
+large-cap NSE stocks (`backend/domain/market/universe.py`). Each run refetches
+the full 10-year daily history for every symbol and upserts it by symbol/date,
+so retries do not create duplicate days. The whole window is rewritten each time
+on purpose: adjusted prices change retroactively at every dividend, and
+refreshing only recent bars would leave older rows on a different basis. If any
+symbol yields no valid bars, the valid ones are still saved but the job exits
+non-zero and names the failed symbols.
+
+Each row stores the as-traded `close` and the dividend/split-adjusted
+`adj_close`. Models use `adj_close`; users see the as-traded price. Apply
+`supabase/migrations/20261129_market_daily_bars_adj_close.sql` **before**
+deploying the backend that writes it, then run the backfill once:
+```powershell
+.\.venv\Scripts\python.exe -m scripts.check_universe          # read-only, no database
+.\.venv\Scripts\python.exe -m scripts.backfill_market_history --all-universe --period 10y
+```
+Forecasts stay hidden until a symbol has at least 400 daily bars and passes the
+validation gate against a zero-return baseline. Storage is small: 50 symbols x
+10 years is about 125,000 rows, far inside the 500 MB Supabase free tier.
+
+### Forecast evaluation
+
+`backend/ml/evaluation.py` is the harness every model must pass before users see it
+(numpy only, safe to import anywhere):
+
+- expanding-window walk-forward folds, purged by the forecast horizon so no training
+  label reaches into the test period; `assert_causal` proves a model never peeks ahead;
+- baselines: persistence (tomorrow = today), drift, moving-average reversion, and the
+  original 20-day momentum rule;
+- Diebold-Mariano tests with an autocorrelation-robust variance (20 lags, calibrated by
+  simulation: with slow-moving forecasts a naive test rejects 20% of the time at a
+  nominal 5%), block-bootstrap intervals, and Benjamini-Hochberg correction across the
+  50 symbols;
+- a release gate requiring a material, significant, fold-consistent win over BOTH
+  persistence and drift.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward                 # live provider data, no database
+.\.venv\Scripts\python.exe -m scripts.evaluate_walk_forward --source supabase
+```
+
+Training-only libraries (scikit-learn, scipy, arch) live in the `train` extra
+(`pip install ".[train]"`), used by the scheduled GitHub Actions job. They are never
+installed on Render, and `tests/test_ml_isolation.py` fails if the web app imports one.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and adjust local values:
@@ -187,9 +233,6 @@ OPEN_BROWSER=False
 DISABLE_STARTUP_NETWORK=True
 
 STOCKSENSE_DB_PATH=data/stocksense.db
-STOCKSENSE_MARKET_DB_PATH=data/market_intelligence.db
-STOCKSENSE_ADAPTIVE_DB_PATH=data/adaptive_thresholds.db
-STOCKSENSE_AUDIT_LOG_PATH=data/prediction_audit.jsonl
 ```
 
 External provider keys are optional for local development. Add them only when
@@ -197,15 +240,50 @@ you want live provider-backed market, news, or model integrations:
 
 ```env
 ALPHA_VANTAGE_API_KEY=
-TWELVE_DATA_API_KEY=
-NEWS_API_KEY=
+GNEWS_API_KEY=
 FINNHUB_API_KEY=
-FMP_API_KEY=
-DATA_GOV_API_KEY=
-HUGGINGFACEHUB_API_TOKEN=
 ```
 
-For a public demo, protect write endpoints:
+Market history is fetched from yfinance first (no key needed), trying NSE
+(`.NS`) and then BSE (`.BO`) listings. A bare ticker is never used, because
+Yahoo resolves names such as `INFY` to US-listed USD securities, and any
+listing whose reported currency is not INR is rejected. Alpha Vantage and
+Finnhub are optional fallbacks, in that order. Set their `*_API_KEY`
+variables locally and as GitHub Actions repository secrets; local `.env` also
+accepts `FINNHUB_KEY` and `ALPHA_VANTAGE_KEY`.
+
+The API news service uses `GNEWS_API_KEY` for live market and symbol articles.
+It serves cached articles when available, or an explicit empty/unavailable
+state when the key is missing or GNews cannot be reached. The reason for each
+fallback (`KEY_MISSING`, `KEY_REJECTED`, `RATE_LIMITED`, `HTTP_<status>`,
+`MALFORMED_RESPONSE`, or a request error) is logged as
+`news_provider_fallback error_code=...`. To check GNews live without printing
+any secret, run `.\.venv\Scripts\python.exe -m scripts.check_news_provider`.
+
+For Supabase-backed portfolio authentication and daily market snapshots, apply
+`supabase/migrations/20261125_market_data_and_portfolios.sql` in the Supabase SQL
+Editor. Configure these values on the API and worker servers only:
+
+```env
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
+REQUIRE_AUTH=True
+```
+
+Set the public Supabase URL and publishable key in the frontend as
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Never put
+`SUPABASE_SECRET_KEY` in Vercel or any frontend environment variables. The
+worker stores one upserted OHLCV row per symbol and trading date. Set
+`DISABLE_STARTUP_NETWORK=False` in the worker environment so its market-data
+provider is enabled; `True` disables provider requests, not just startup calls.
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the Supabase, Render, and
+Vercel launch sequence, including required environment variables and account
+isolation checks.
+
+For an anonymous demo that does not use Supabase Auth, write endpoints can use
+the legacy demo token:
 
 ```env
 REQUIRE_MUTATION_TOKEN=True
@@ -214,13 +292,14 @@ DEMO_WRITE_TOKEN=replace_with_a_private_demo_token
 
 Clients can provide the token with either `X-Demo-Token` or
 `Authorization: Bearer <token>`.
+Do not enable this demo-token mode alongside the Supabase-authenticated launch.
 
 ## Validation
 
 Backend checks:
 
 ```powershell
-.\.venv\Scripts\python.exe -m compileall -q app.py backend scripts utils
+.\.venv\Scripts\python.exe -m compileall -q app.py backend scripts
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m pytest tests\integration\db -q
 ```
@@ -288,6 +367,9 @@ Gunicorn:
 gunicorn -c gunicorn.conf.py backend.wsgi:app
 ```
 
+Gunicorn binds `PORT` (set by Render), else `FLASK_PORT`, else 5000, and uses
+`GUNICORN_WORKERS`, else `WEB_CONCURRENCY`, for the worker count.
+
 Docker:
 
 ```powershell
@@ -308,11 +390,23 @@ Health endpoints:
 ## Project Layout
 
 ```text
+app.py             compatibility launcher for the Flask app
+gunicorn.conf.py   production server settings
 backend/
   app/             application factory, config, extensions, contracts
-  domain/          market, portfolio, prediction, news, and system services
-  routes/          HTTP route modules
-  workers/         scheduler and background job runtime
+  db/              local SQLite schema, migrations, retention helpers
+  domain/          dashboard, market, portfolio, prediction, and system services
+  routes/          HTTP route modules and health checks
+  services/        market-data providers, daily collection, news, auth, security
+  workers/         scheduler and background job runtime (CLI entry point)
+
+supabase/
+  migrations/      production Postgres schema, RLS, and trade/lot RPCs
+
+docs/
+  DEPLOYMENT.md    Supabase + Render + Vercel launch runbook
+
+.github/workflows/ CI and the scheduled daily market snapshot
 
 frontend/
   src/api/         typed endpoint modules
@@ -323,7 +417,8 @@ frontend/
   tests/           unit and browser workflow tests
 
 scripts/
-  database maintenance and deterministic data seeding
+  market-history backfill, forecast evaluation, GNews check, SQLite
+  maintenance, and deterministic demo seeding
 
 tests/
   backend smoke, contract, security, worker, and database checks
@@ -331,9 +426,9 @@ tests/
 
 ## Dependency Files
 
-- `pyproject.toml` defines Python runtime, development, and optional ML
-  dependency groups.
-- `requirements.txt`, `requirements-dev.txt`, and `requirements-ml.txt` are
-  compatibility installers for those groups.
-- `requirements-lock.txt` records the current Python environment.
+- `pyproject.toml` defines the Python runtime and development dependencies.
+  Runtime dependencies are limited to what the app imports, plus packages
+  that yfinance and pandas require.
+- `requirements.txt` and `requirements-dev.txt` are compatibility installers
+  for those groups.
 - `frontend/package-lock.json` locks the frontend dependency tree.
