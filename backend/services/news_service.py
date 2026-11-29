@@ -207,6 +207,7 @@ def _normalize_article(article: Any) -> dict[str, Any] | None:
         "title": title,
         "summary": article.get("description"),
         "url": url,
+        "image": article.get("image") if isinstance(article.get("image"), str) else None,
         "published_at": article.get("publishedAt"),
         "source": source if isinstance(source, str) else None,
     }

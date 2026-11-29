@@ -38,10 +38,18 @@ class _AppShellState extends State<AppShell> {
     'AI Predict',
   ];
 
+  String _greeting() {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good Morning,';
+    if (h < 17) return 'Good Afternoon,';
+    return 'Good Evening,';
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final dark = Groww.isDark(context);
+    final firstName = (app.userName ?? 'Trader').split(' ').first;
 
     return Scaffold(
       appBar: AppBar(
@@ -84,46 +92,56 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
       drawer: Drawer(
+        width: 312,
+        backgroundColor: Groww.bgOf(context),
         child: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+          child: Column(
             children: [
-              AppCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
                   children: [
+                    // Top-right user avatar with active dot (like reference image)
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: Groww.green.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(
-                            Icons.trending_up_rounded,
-                            color: Groww.green,
-                          ),
+                        LivePulseBadge(
+                          label: '${app.stocks.length} NSE',
+                          active: app.stocks.isNotEmpty,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'StockSense',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 17,
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.pop(context);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => Scaffold(
+                                  appBar: AppBar(
+                                    title: const Text('You & Settings'),
+                                  ),
+                                  body: const YouScreen(),
                                 ),
                               ),
-                              Text(
-                                'NSE · BSE · AI Quant',
-                                style: TextStyle(
-                                  color: Groww.mutedOf(context),
-                                  fontSize: 12,
+                            );
+                          },
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              LogoAvatar(firstName, size: 42),
+                              Positioned(
+                                right: -1,
+                                top: -1,
+                                child: Container(
+                                  width: 11,
+                                  height: 11,
+                                  decoration: BoxDecoration(
+                                    color: Groww.red,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Groww.bgOf(context),
+                                      width: 2,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ],
@@ -131,155 +149,202 @@ class _AppShellState extends State<AppShell> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        LivePulseBadge(
-                          label: '${app.stocks.length} Stocks',
-                          active: app.stocks.isNotEmpty,
+                    const SizedBox(height: 22),
+                    // Soft gradient greeting header (like reference image)
+                    ShaderMask(
+                      shaderCallback: (bounds) => LinearGradient(
+                        colors: dark
+                            ? const [Color(0xFF5EEAD4), Color(0xFFE2E8F0)]
+                            : const [Color(0xFF00B386), Color(0xFF64748B)],
+                      ).createShader(bounds),
+                      child: Text(
+                        '${_greeting()}\n$firstName',
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w600,
+                          height: 1.18,
+                          color: Colors.white,
+                          letterSpacing: -0.5,
                         ),
-                        const SizedBox(width: 8),
-                        LivePulseBadge(
-                          label: 'Watchlist ${app.watchlist.length}',
-                          active: true,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    _PillDrawerItem(
+                      emoji: '📊',
+                      label: 'Home Dashboard',
+                      selected: index == 0,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => index = 0);
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '📈',
+                      label: 'Explore Stocks (${app.stocks.length})',
+                      selected: index == 1,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => index = 1);
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '📰',
+                      label: 'Smart News Swipe',
+                      selected: index == 2,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => index = 2);
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '💼',
+                      label: 'Portfolio & Tax Lots',
+                      selected: index == 3,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => index = 3);
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '⚡',
+                      label: 'AI Predictions',
+                      selected: index == 4,
+                      onTap: () {
+                        Navigator.pop(context);
+                        setState(() => index = 4);
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '🔬',
+                      label: 'Research Lab',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ResearchScreen(),
+                          ),
+                        );
+                      },
+                    ),
+                    _PillDrawerItem(
+                      emoji: '🔔',
+                      label: app.marketReminderEnabled
+                          ? '9 AM IST Alert: ON'
+                          : '9 AM IST Alert: OFF',
+                      onTap: () =>
+                          app.setMarketReminder(!app.marketReminderEnabled),
+                    ),
+                    const SizedBox(height: 8),
+                    // Compact Appearance switcher pill
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Groww.cardOf(context),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: Groww.lineOf(context).withValues(alpha: 0.7),
                         ),
-                      ],
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Appearance',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: Groww.mutedOf(context),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: SegmentedButton<ThemeMode>(
+                              showSelectedIcon: false,
+                              style: ButtonStyle(
+                                visualDensity: VisualDensity.compact,
+                                textStyle: WidgetStateProperty.all(
+                                  const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              segments: const [
+                                ButtonSegment(
+                                  value: ThemeMode.light,
+                                  label: Text('Light'),
+                                ),
+                                ButtonSegment(
+                                  value: ThemeMode.dark,
+                                  label: Text('Dark'),
+                                ),
+                                ButtonSegment(
+                                  value: ThemeMode.system,
+                                  label: Text('Auto'),
+                                ),
+                              ],
+                              selected: {app.themeMode},
+                              onSelectionChanged: (set) =>
+                                  app.setThemeMode(set.first),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-              _DrawerTile(
-                icon: Icons.home_rounded,
-                label: 'Home Dashboard',
-                selected: index == 0,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => index = 0);
-                },
-              ),
-              _DrawerTile(
-                icon: Icons.auto_graph_rounded,
-                label: 'Explore Stocks (${app.stocks.length})',
-                selected: index == 1,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => index = 1);
-                },
-              ),
-              _DrawerTile(
-                icon: Icons.style_rounded,
-                label: 'Smart News Swipe',
-                selected: index == 2,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => index = 2);
-                },
-              ),
-              _DrawerTile(
-                icon: Icons.account_balance_wallet_rounded,
-                label: 'Portfolio & Analytics',
-                selected: index == 3,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => index = 3);
-                },
-              ),
-              _DrawerTile(
-                icon: Icons.bolt_rounded,
-                label: 'AI Predictions & Volatility',
-                selected: index == 4,
-                onTap: () {
-                  Navigator.pop(context);
-                  setState(() => index = 4);
-                },
-              ),
-              const Divider(height: 24),
-              _DrawerTile(
-                icon: Icons.analytics_outlined,
-                label: 'Research Lab',
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const ResearchScreen()),
-                  );
-                },
-              ),
-              _DrawerTile(
-                icon: Icons.settings_outlined,
-                label: 'Settings, Diagnostics & Alerts',
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        appBar: AppBar(title: const Text('You & Settings')),
-                        body: const YouScreen(),
-                      ),
-                    ),
-                  );
-                },
-              ),
-              const Divider(height: 24),
-              SwitchListTile(
-                dense: true,
-                secondary: const Icon(
-                  Icons.notifications_active_outlined,
-                  color: Groww.green,
-                ),
-                title: const Text(
-                  '9:00 AM IST Market Alert',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                ),
-                subtitle: const Text(
-                  'Mon–Fri pre-open reminder',
-                  style: TextStyle(fontSize: 11),
-                ),
-                value: app.marketReminderEnabled,
-                onChanged: (v) => app.setMarketReminder(v),
-              ),
+              // Bottom quick-jump pill (inspired by "Tap to type" orb bar)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          dark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                          color: Groww.green,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        const Text(
-                          'Appearance',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                        ),
-                      ],
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+                child: InkWell(
+                  onTap: () {
+                    Navigator.pop(context);
+                    setState(() => index = 1);
+                  },
+                  borderRadius: BorderRadius.circular(28),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
                     ),
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: SegmentedButton<ThemeMode>(
-                        showSelectedIcon: false,
-                        style: ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                          textStyle: WidgetStateProperty.all(
-                            const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    decoration: BoxDecoration(
+                      color: Groww.cardOf(context),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(color: Groww.lineOf(context)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 26,
+                          height: 26,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: SweepGradient(
+                              colors: [
+                                Color(0xFF00D09C),
+                                Color(0xFF38BDF8),
+                                Color(0xFFA855F7),
+                                Color(0xFFF59E0B),
+                                Color(0xFF00D09C),
+                              ],
+                            ),
                           ),
                         ),
-                        segments: const [
-                          ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                          ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                          ButtonSegment(value: ThemeMode.system, label: Text('Auto')),
-                        ],
-                        selected: {app.themeMode},
-                        onSelectionChanged: (set) => app.setThemeMode(set.first),
-                      ),
+                        const SizedBox(width: 12),
+                        Text(
+                          'Tap to search stocks...',
+                          style: TextStyle(
+                            color: Groww.mutedOf(context),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -296,76 +361,188 @@ class _AppShellState extends State<AppShell> {
           ),
         ),
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: (value) => setState(() => index = value),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded, color: Groww.green),
-            label: 'Home',
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            color: Groww.cardOf(context),
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(color: Groww.lineOf(context)),
+            boxShadow: dark
+                ? null
+                : [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_graph_outlined),
-            selectedIcon: Icon(Icons.auto_graph_rounded, color: Groww.green),
-            label: 'Stocks',
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _NavPillItem(
+                icon: Icons.home_outlined,
+                activeIcon: Icons.home_rounded,
+                label: 'Home',
+                selected: index == 0,
+                onTap: () => setState(() => index = 0),
+              ),
+              _NavPillItem(
+                icon: Icons.show_chart_rounded,
+                activeIcon: Icons.show_chart_rounded,
+                label: 'Stocks',
+                selected: index == 1,
+                onTap: () => setState(() => index = 1),
+              ),
+              _NavPillItem(
+                icon: Icons.newspaper_outlined,
+                activeIcon: Icons.newspaper_rounded,
+                label: 'News',
+                selected: index == 2,
+                onTap: () => setState(() => index = 2),
+              ),
+              _NavPillItem(
+                icon: Icons.account_balance_wallet_outlined,
+                activeIcon: Icons.account_balance_wallet_rounded,
+                label: 'Portfolio',
+                selected: index == 3,
+                onTap: () => setState(() => index = 3),
+              ),
+              _NavPillItem(
+                icon: Icons.bolt_outlined,
+                activeIcon: Icons.bolt_rounded,
+                label: 'Predict',
+                selected: index == 4,
+                onTap: () => setState(() => index = 4),
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.style_outlined),
-            selectedIcon: Icon(Icons.style_rounded, color: Groww.green),
-            label: 'News',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.account_balance_wallet_outlined),
-            selectedIcon: Icon(
-              Icons.account_balance_wallet_rounded,
-              color: Groww.green,
-            ),
-            label: 'Portfolio',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bolt_outlined),
-            selectedIcon: Icon(Icons.bolt_rounded, color: Groww.green),
-            label: 'Predict',
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _DrawerTile extends StatelessWidget {
-  const _DrawerTile({
-    required this.icon,
+class _PillDrawerItem extends StatelessWidget {
+  const _PillDrawerItem({
+    required this.emoji,
     required this.label,
     required this.onTap,
     this.selected = false,
   });
 
-  final IconData icon;
+  final String emoji;
   final String label;
   final VoidCallback onTap;
   final bool selected;
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      dense: true,
-      selected: selected,
-      selectedTileColor: Groww.green.withValues(alpha: 0.12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      leading: Icon(
-        icon,
-        color: selected ? Groww.green : Groww.mutedOf(context),
-      ),
-      title: Text(
-        label,
-        style: TextStyle(
-          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-          color: selected ? Groww.green : Groww.textOf(context),
+    final dark = Groww.isDark(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: selected
+            ? Groww.green.withValues(alpha: 0.14)
+            : Groww.cardOf(context),
+        borderRadius: BorderRadius.circular(28),
+        elevation: dark ? 0 : 1,
+        shadowColor: Colors.black.withValues(alpha: 0.06),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(28),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: selected
+                    ? Groww.green.withValues(alpha: 0.5)
+                    : Groww.lineOf(context).withValues(alpha: 0.7),
+              ),
+            ),
+            child: Row(
+              children: [
+                Text(emoji, style: const TextStyle(fontSize: 18)),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      fontSize: 15,
+                      color: selected ? Groww.green : Groww.textOf(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _NavPillItem extends StatelessWidget {
+  const _NavPillItem({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Groww.isDark(context);
+    final activeBg = dark ? Groww.greenDark : Groww.navy;
+    final activeFg = dark ? const Color(0xFF06120E) : Colors.white;
+
+    return GestureDetector(
       onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        padding: EdgeInsets.symmetric(
+          horizontal: selected ? 14 : 10,
+          vertical: 10,
+        ),
+        decoration: BoxDecoration(
+          color: selected ? activeBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              selected ? activeIcon : icon,
+              size: 20,
+              color: selected ? activeFg : Groww.mutedOf(context),
+            ),
+            if (selected) ...[
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: activeFg,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

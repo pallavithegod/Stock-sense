@@ -21,14 +21,27 @@ class _NewsScreenState extends State<NewsScreen> {
   int deckIndex = 0;
   Offset dragOffset = Offset.zero;
   bool dragging = false;
+  bool animatingOut = false;
 
-  void _handleSwipe(AppState app, List<NewsArticle> articles, bool like) {
-    if (deckIndex >= articles.length) return;
+  Future<void> _handleSwipe(
+    AppState app,
+    List<NewsArticle> articles,
+    bool like,
+  ) async {
+    if (animatingOut || deckIndex >= articles.length) return;
     final article = articles[deckIndex];
+    final width = MediaQuery.sizeOf(context).width;
+    setState(() {
+      dragging = false;
+      animatingOut = true;
+      dragOffset = Offset(like ? width * 1.45 : -width * 1.45, 24);
+    });
     app.swipeNews(article, like: like);
+    await Future.delayed(const Duration(milliseconds: 220));
+    if (!mounted) return;
     setState(() {
       dragOffset = Offset.zero;
-      dragging = false;
+      animatingOut = false;
       deckIndex += 1;
     });
   }
@@ -182,8 +195,8 @@ class _NewsScreenState extends State<NewsScreen> {
 
     final current = articles[deckIndex];
     final next = deckIndex + 1 < articles.length ? articles[deckIndex + 1] : null;
-    final swipeProgress = (dragOffset.dx / 120).clamp(-1.0, 1.0);
-    final angle = (dragOffset.dx / 320) * (math.pi / 12);
+    final swipeProgress = (dragOffset.dx / 100).clamp(-1.0, 1.0);
+    final angle = (dragOffset.dx / 320) * (math.pi / 11);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
@@ -196,6 +209,7 @@ class _NewsScreenState extends State<NewsScreen> {
           const SizedBox(height: 10),
           Expanded(
             child: Stack(
+              clipBehavior: Clip.none,
               alignment: Alignment.center,
               children: [
                 if (next != null)
@@ -207,14 +221,22 @@ class _NewsScreenState extends State<NewsScreen> {
                     ),
                   ),
                 GestureDetector(
-                  onPanStart: (_) => setState(() => dragging = true),
-                  onPanUpdate: (details) => setState(() {
-                    dragOffset += details.delta;
-                  }),
-                  onPanEnd: (_) {
-                    if (dragOffset.dx > 95) {
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: (_) {
+                    if (!animatingOut) setState(() => dragging = true);
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    if (animatingOut) return;
+                    setState(() {
+                      dragOffset += Offset(details.delta.dx, details.delta.dy * 0.2);
+                    });
+                  },
+                  onHorizontalDragEnd: (details) {
+                    if (animatingOut) return;
+                    final vx = details.velocity.pixelsPerSecond.dx;
+                    if (dragOffset.dx > 65 || vx > 350) {
                       _handleSwipe(app, articles, true);
-                    } else if (dragOffset.dx < -95) {
+                    } else if (dragOffset.dx < -65 || vx < -350) {
                       _handleSwipe(app, articles, false);
                     } else {
                       setState(() {
@@ -230,13 +252,13 @@ class _NewsScreenState extends State<NewsScreen> {
                     curve: Curves.easeOutCubic,
                     transform: Matrix4.translationValues(
                       dragOffset.dx,
-                      dragOffset.dy * 0.25,
+                      dragOffset.dy,
                       0,
                     )..rotateZ(angle),
                     child: Stack(
                       children: [
                         _NewsDeckCard(article: current),
-                        if (swipeProgress > 0.15)
+                        if (swipeProgress > 0.12)
                           Positioned(
                             top: 24,
                             left: 20,
@@ -248,7 +270,7 @@ class _NewsScreenState extends State<NewsScreen> {
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Groww.green.withValues(alpha: 0.15),
+                                  color: Groww.green.withValues(alpha: 0.18),
                                   border: Border.all(
                                     color: Groww.green,
                                     width: 2.5,
@@ -266,7 +288,7 @@ class _NewsScreenState extends State<NewsScreen> {
                               ),
                             ),
                           ),
-                        if (swipeProgress < -0.15)
+                        if (swipeProgress < -0.12)
                           Positioned(
                             top: 24,
                             right: 20,
@@ -278,7 +300,7 @@ class _NewsScreenState extends State<NewsScreen> {
                                   vertical: 6,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Groww.red.withValues(alpha: 0.15),
+                                  color: Groww.red.withValues(alpha: 0.18),
                                   border: Border.all(
                                     color: Groww.red,
                                     width: 2.5,
@@ -352,6 +374,11 @@ class _NewsScreenState extends State<NewsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (article.imageUrl != null &&
+                      article.imageUrl!.trim().isNotEmpty) ...[
+                    _NewsCoverImage(url: article.imageUrl!, height: 150),
+                    const SizedBox(height: 10),
+                  ],
                   Row(
                     children: [
                       Text(
@@ -435,6 +462,38 @@ class _NewsScreenState extends State<NewsScreen> {
   }
 }
 
+class _NewsCoverImage extends StatelessWidget {
+  const _NewsCoverImage({required this.url, this.height = 170});
+  final String url;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Image.network(
+        url,
+        width: double.infinity,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Container(
+          width: double.infinity,
+          height: height * 0.65,
+          decoration: BoxDecoration(
+            color: Groww.green.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(
+            Icons.newspaper_rounded,
+            color: Groww.green,
+            size: 32,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NewsDeckCard extends StatelessWidget {
   const _NewsDeckCard({required this.article});
   final NewsArticle article;
@@ -445,10 +504,15 @@ class _NewsDeckCard extends StatelessWidget {
       width: double.infinity,
       height: double.infinity,
       child: AppCard(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (article.imageUrl != null &&
+                article.imageUrl!.trim().isNotEmpty) ...[
+              _NewsCoverImage(url: article.imageUrl!, height: 175),
+              const SizedBox(height: 14),
+            ],
             Row(
               children: [
                 Container(
@@ -473,30 +537,32 @@ class _NewsDeckCard extends StatelessWidget {
                 if (article.symbol != null) SignalChip(article.symbol!),
               ],
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 14),
             Text(
               article.title,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 21,
+                fontSize: 19,
                 fontWeight: FontWeight.w800,
-                height: 1.3,
+                height: 1.28,
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             Expanded(
-              child: SingleChildScrollView(
-                child: Text(
-                  article.summary ??
-                      'Tap Read below to view the full story from ${article.source ?? 'the publisher'}.',
-                  style: TextStyle(
-                    color: Groww.mutedOf(context),
-                    fontSize: 15,
-                    height: 1.55,
-                  ),
+              child: Text(
+                article.summary ??
+                    'Tap Read below to view the full story from ${article.source ?? 'the publisher'}.',
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Groww.mutedOf(context),
+                  fontSize: 14,
+                  height: 1.5,
                 ),
               ),
             ),
-            const Divider(height: 20),
+            const Divider(height: 16),
             Row(
               children: [
                 Icon(

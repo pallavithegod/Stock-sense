@@ -253,7 +253,7 @@ class AppState extends ChangeNotifier {
     bootstrapping = false;
     notifyListeners();
     _liveTimer?.cancel();
-    _liveTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       refreshLive();
     });
   }
@@ -322,8 +322,8 @@ class AppState extends ChangeNotifier {
         if (dashboard!.accountMetrics.isNotEmpty) {
           accountMetrics = dashboard!.accountMetrics;
         }
-      }),
-      _safe(() async => stocks = await api.stocks()),
+      }, reportError: true),
+      _safe(() async => stocks = await api.stocks(), reportError: true),
       _safe(_loadPortfolio),
       _safe(() async => predictions = await api.predictions()),
       _safe(() async => articles = await api.news()),
@@ -417,11 +417,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<T?> _safe<T>(Future<T> Function() run) async {
+  Future<T?> _safe<T>(
+    Future<T> Function() run, {
+    bool reportError = false,
+  }) async {
     try {
       return await run();
     } catch (error) {
-      globalError ??= error.toString();
+      if (reportError && dashboard == null && stocks.isEmpty) {
+        globalError ??= error.toString();
+      }
       return null;
     }
   }
