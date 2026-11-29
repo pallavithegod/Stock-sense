@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -64,10 +65,72 @@ def forecast_view(row: dict[str, Any]) -> dict[str, Any]:
     return view
 
 
+#: Rows are labelled relative to the other tracked stocks, never against an absolute rule.
+RISK_BASIS = "volatility_rank_vs_tracked_universe"
+SIGNAL = "NEUTRAL"  # volatility forecasts carry no direction
+
+
+def risk_labels(views: list[dict[str, Any]]) -> dict[str, str]:
+    """Low / Moderate / Elevated by tercile of each stock's forecast volatility among the tracked stocks."""
+    ordered = sorted(views, key=lambda v: v["expected_volatility_pct"])
+    count = len(ordered)
+    labels: dict[str, str] = {}
+    for rank, view in enumerate(ordered):
+        share = (rank + 0.5) / count
+        labels[view["symbol"]] = "Low" if share < 1 / 3 else ("Moderate" if share < 2 / 3 else "Elevated")
+    return labels
+
+
+def prediction_row(view: dict[str, Any], risk: str, *, data_quality: str) -> dict[str, Any]:
+    """A forecast in the prediction-row shape the API and frontend already read.
+
+    No direction, target price, expected return or confidence: those stay ``None``. The
+    informative fields are the volatility, the 80% and 90% ranges and the risk label.
+    """
+    r80, r90 = view["ranges"]["80"], view["ranges"]["90"]
+    return {
+        "symbol": view["symbol"],
+        "horizon": "1w",
+        "as_of": view["as_of_date"],
+        "signal": SIGNAL,
+        "confidence": None,
+        "current_price": view["last_close"],
+        "target_price": None,
+        "expected_return": None,
+        "risk": risk,
+        "risk_basis": RISK_BASIS,
+        "forecast_kind": "volatility_range",
+        "expected_volatility_pct": view["expected_volatility_pct"],
+        "annualized_volatility_pct": view["annualized_volatility_pct"],
+        "range_nominal_coverage": r80["nominal_coverage"],
+        "range_low": r80["low_price"],
+        "range_high": r80["high_price"],
+        "range_low_pct": r80["low_pct"],
+        "range_high_pct": r80["high_pct"],
+        "range_90_low": r90["low_price"],
+        "range_90_high": r90["high_price"],
+        "range_90_low_pct": r90["low_pct"],
+        "range_90_high_pct": r90["high_pct"],
+        "source_type": "statistical_forecast",
+        "provider": "stored_volatility_forecasts",
+        "model_version": view["model_version"],
+        "is_synthetic": False,
+        "is_demo": False,
+        "data_quality": data_quality,
+    }
+
+
 class VolatilityForecastService:
-    def __init__(self, store: Any | None = None, *, now: Any = None):
+    #: The frontend polls every few seconds; forecasts change once a day, so a short cache
+    #: keeps the web service from hitting the database on every request.
+    CACHE_SECONDS = 60.0
+
+    def __init__(self, store: Any | None = None, *, now: Any = None, clock: Any = None, cache_seconds: float | None = None):
         self.store = store
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self._clock = clock or time.monotonic
+        self._cache_seconds = self.CACHE_SECONDS if cache_seconds is None else cache_seconds
+        self._cached: tuple[float, dict[str, Any]] | None = None
 
     def _unavailable(self, reason: str, **extra: Any) -> dict[str, Any]:
         return {"status": "unavailable", "reason": reason, "disclaimer": DISCLAIMER, **extra}
@@ -78,6 +141,26 @@ class VolatilityForecastService:
         return None
 
     def latest_payload(self) -> dict[str, Any]:
+        """Latest forecasts, cached briefly. Only successful reads are cached, so an outage is
+        retried on the next request instead of being remembered."""
+        if self._cached and self._clock() - self._cached[0] < self._cache_seconds:
+            return self._cached[1]
+        payload = self._read_latest()
+        if payload.get("status") in {"ok", "stale"}:
+            self._cached = (self._clock(), payload)
+        return payload
+
+    def prediction_rows(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Forecasts as prediction rows, plus the status payload they came from."""
+        payload = self.latest_payload()
+        views = payload.get("forecasts") or []
+        if not views:
+            return [], payload
+        quality = "stored_forecast" if payload["status"] == "ok" else "stale"
+        risks = risk_labels(views)
+        return [prediction_row(v, risks[v["symbol"]], data_quality=quality) for v in views], payload
+
+    def _read_latest(self) -> dict[str, Any]:
         if (blocked := self._guard()) is not None:
             return {**blocked, "forecasts": []}
         try:

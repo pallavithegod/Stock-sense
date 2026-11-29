@@ -381,3 +381,123 @@ def test_run_exits_zero_when_only_short_history_symbols_are_skipped(monkeypatch)
         forecast_store=FakeForecastStore(),
     )
     assert code == 0
+
+# ---------------------------------------------------------------- prediction rows (no direction)
+
+
+def three_symbol_store(as_of: str = "2026-01-06") -> FakeForecastStore:
+    store = FakeForecastStore()
+    for symbol, vol in (("CALM", 0.01), ("MID", 0.02), ("WILD", 0.04)):
+        store.upsert([{**stored_row(as_of), "symbol": symbol, "vol_forecast": vol}])
+    return store
+
+
+def test_risk_labels_rank_stocks_against_each_other():
+    from backend.domain.predictions.volatility import risk_labels
+
+    views = [forecast_view({**stored_row("2026-01-06"), "symbol": s, "vol_forecast": v}) for s, v in
+             (("A", 0.01), ("B", 0.02), ("C", 0.03), ("D", 0.04), ("E", 0.05), ("F", 0.06))]
+    labels = risk_labels(views)
+    assert [labels[s] for s in "ABCDEF"] == ["Low", "Low", "Moderate", "Moderate", "Elevated", "Elevated"]
+
+
+FORBIDDEN_TERMS = ("BUY", "SELL", "bullish", "bearish", "conf)", "Target")
+
+
+def test_prediction_rows_carry_ranges_and_no_direction_target_or_confidence():
+    service = VolatilityForecastService(three_symbol_store(), now=lambda: NOW)
+    rows, status = service.prediction_rows()
+    assert status["status"] == "ok" and len(rows) == 3
+    by_symbol = {r["symbol"]: r for r in rows}
+    assert by_symbol["CALM"]["risk"] == "Low" and by_symbol["WILD"]["risk"] == "Elevated"
+    for row in rows:
+        assert row["signal"] == "NEUTRAL"
+        assert row["confidence"] is None and row["target_price"] is None and row["expected_return"] is None
+        assert row["range_low"] < row["current_price"] < row["range_high"]
+        assert row["range_90_low"] <= row["range_low"] and row["range_90_high"] >= row["range_high"]
+        assert row["data_quality"] == "stored_forecast"
+
+
+def test_predictions_routes_serve_range_rows(app_module, client, monkeypatch):
+    monkeypatch.setattr(app_module.services.predictions, "rows", lambda: [])
+    monkeypatch.setattr(
+        app_module.services, "volatility", VolatilityForecastService(three_symbol_store(), now=lambda: NOW)
+    )
+    for path in ("/api/v1/predictions", "/api/v1/predictions/intelligence"):
+        body = client.get(path).get_json()
+        data = body["data"]
+        assert data["status"] == "ok" and len(data["predictions"]) == 3
+        row = data["predictions"][0]
+        assert row["signal"] == "NEUTRAL" and row["confidence"] is None and row["target_price"] is None
+        assert row["range_low"] is not None and row["expected_volatility_pct"] is not None
+        assert body["meta"]["provenance"]["quality_status"] == "stored_forecast"
+        assert not any(term in str(body) for term in ("BUY", "SELL", "bullish", "bearish"))
+    assert len(client.get("/api/v1/predictions/intelligence").get_json()["data"]["opportunities"]) == 3
+
+
+def test_predictions_routes_say_unavailable_instead_of_inventing_rows(app_module, client, monkeypatch):
+    monkeypatch.setattr(app_module.services.predictions, "rows", lambda: [])
+    monkeypatch.setattr(app_module.services, "volatility", VolatilityForecastService(None))
+    body = client.get("/api/v1/predictions").get_json()
+    assert body["data"]["predictions"] == []
+    assert body["data"]["status"] == "unavailable" and body["data"]["reason"]
+    assert body["meta"]["provenance"]["quality_status"] == "unavailable"
+    assert body["meta"]["provenance"]["stale"] is True
+
+
+def test_live_prediction_route_returns_the_range_for_one_symbol(app_module, client, monkeypatch):
+    monkeypatch.setattr(app_module.services.predictions, "live_prediction_payload", lambda symbol: {"data": {}})
+    monkeypatch.setattr(
+        app_module.services, "volatility", VolatilityForecastService(three_symbol_store(), now=lambda: NOW)
+    )
+    data = client.get("/api/v1/predictions/live/mid.ns").get_json()["data"]
+    assert data["symbol"] == "MID" and data["signal"] == "NEUTRAL" and data["confidence"] is None
+    horizon = data["horizons"]["1w"]
+    assert horizon["target_price"] is None and horizon["return_percent"] is None
+    assert horizon["range_low"] < data["current_price"] < horizon["range_high"]
+    assert data["momentum"] is None
+
+    missing = client.get("/api/v1/predictions/live/NOSUCH").get_json()["data"]
+    assert missing["horizons"] == {} and missing["status"] == "no_data" and missing["data_quality"] == "unavailable"
+
+
+def test_research_insights_describe_volatility_not_direction(app_module, client, monkeypatch):
+    monkeypatch.setattr(app_module.services.predictions, "rows", lambda: [])
+    monkeypatch.setattr(
+        app_module.services, "volatility", VolatilityForecastService(three_symbol_store(), now=lambda: NOW)
+    )
+    body = client.get("/api/v1/research").get_json()
+    data = body["data"]
+    assert data["ai_insights"][0]["title"] == "Volatility outlook"
+    assert data["ai_insights"][1]["title"].startswith("WILD")  # highest expected volatility first
+    assert data["model_performance"]["mode"] == "volatility_forecast"
+    assert data["model_performance"]["status"] == "insufficient_data"
+    assert data["data_quality"] == "stored_forecast"
+    assert not any(term in str(data) for term in FORBIDDEN_TERMS)
+
+
+def test_latest_forecasts_are_cached_briefly_but_outages_are_not():
+    reads = []
+
+    class CountingStore(FakeForecastStore):
+        def latest_as_of_date(self):
+            reads.append(1)
+            return super().latest_as_of_date()
+
+    ticks = [0.0]
+    service = VolatilityForecastService(three_symbol_store(), now=lambda: NOW, clock=lambda: ticks[0])
+    service.store.__class__ = CountingStore
+    service.latest_payload()
+    service.latest_payload()
+    assert len(reads) == 1  # second call served from the cache
+    ticks[0] = 61.0
+    service.latest_payload()
+    assert len(reads) == 2  # expired
+
+    class Down(FakeForecastStore):
+        def latest_as_of_date(self):
+            raise RuntimeError("down")
+
+    down = VolatilityForecastService(Down(), clock=lambda: 0.0)
+    assert down.latest_payload()["status"] == "unavailable"
+    assert down._cached is None

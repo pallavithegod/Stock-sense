@@ -123,6 +123,20 @@ class PredictionDTO(ContractModel):
     is_demo: bool = False
     fingerprint: str | None = None
     idempotency_key: str | None = None
+    # Volatility-range forecasts (additive; null for rows that carry no range).
+    forecast_kind: str | None = None
+    risk_basis: str | None = None
+    expected_volatility_pct: float | None = None
+    annualized_volatility_pct: float | None = None
+    range_nominal_coverage: float | None = None
+    range_low: float | None = None
+    range_high: float | None = None
+    range_low_pct: float | None = None
+    range_high_pct: float | None = None
+    range_90_low: float | None = None
+    range_90_high: float | None = None
+    range_90_low_pct: float | None = None
+    range_90_high_pct: float | None = None
     data_quality: str = "unavailable"
 
 

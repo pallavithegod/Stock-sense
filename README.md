@@ -229,6 +229,15 @@ against the EWMA and naive baselines). The Render service only reads the table:
 | `GET /api/v1/forecasts/volatility/<symbol>` | Latest forecast plus recent history with outcomes |
 | `GET /api/v1/forecasts/volatility/scorecard` | Live coverage and QLIKE of scored forecasts |
 
+The existing prediction endpoints (`/api/v1/predictions`, `/predictions/intelligence`,
+`/predictions/live/<symbol>`, `/research`) serve the same forecasts in the prediction-row
+shape. `signal` is always `"NEUTRAL"`, and `confidence`, `target_price` and
+`expected_return` are `null`. `risk` is Low, Moderate or Elevated by rank of forecast
+volatility among the tracked stocks. The new fields `expected_volatility_pct`,
+`range_low` / `range_high` (80% range, in prices) and `range_90_low` / `range_90_high`
+carry the forecast. If forecasts are missing, the payload has `status: "unavailable"` and
+an empty list; nothing is invented.
+
 Each payload has an explicit `status` (`ok`, `stale`, `no_data`, `unavailable`; the
 scorecard uses `available` or `insufficient_data` until 60 forecasts are scored).
 `unavailable` returns HTTP 503.
