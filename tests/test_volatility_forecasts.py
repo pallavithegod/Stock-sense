@@ -208,7 +208,8 @@ def test_publish_writes_forecasts_and_reports_failures_without_stopping():
     store = FakeForecastStore()
     report = run_job_publish(["INFY", "TCS", "SHORT", "MISSING"], history, store)
     assert report["published"] == 2
-    assert set(report["failed"]) == {"SHORT", "MISSING"}
+    assert set(report["failed"]) == {"MISSING"}
+    assert set(report["skipped_short_history"]) == {"SHORT"}
     assert {r["symbol"] for r in store.rows.values()} == {"INFY", "TCS"}
     row = store.read_symbol("INFY")[0]
     assert "realized_vol" not in row and row["horizon_days"] == 5
@@ -301,3 +302,82 @@ def test_routes_return_503_when_store_is_missing_and_data_when_present(app_modul
     assert board.status_code == 200
     assert board.get_json()["data"]["status"] == "insufficient_data"
     assert client.get("/api/v1/forecasts/volatility/%20").status_code in {400, 404}
+
+
+# ---------------------------------------------------------------- pagination and short history
+
+
+class CappedSession:
+    """Mimics PostgREST: honours offset, but never returns more than ``cap`` rows per response."""
+
+    def __init__(self, table: list[dict], cap: int = 1000):
+        self.table, self.cap, self.calls = table, cap, []
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        params = dict(params or {})
+        self.calls.append(params)
+        offset, limit = int(params.get("offset", 0)), int(params["limit"])
+        page = self.table[offset : offset + min(limit, self.cap)]
+
+        class Response:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def json(self_inner):
+                return page
+
+        return Response()
+
+
+def test_history_read_pages_past_the_supabase_row_cap():
+    from backend.services.daily_market_collection import SupabaseDailyBarStore
+
+    # Newest first, as the query orders them; 2472 rows is a 10-year history.
+    table = [{"symbol": "INFY", "trading_date": f"d{i:05d}", "close": 1.0, "adj_close": 1.0} for i in range(2472, 0, -1)]
+    session = CappedSession(table)
+    store = SupabaseDailyBarStore(supabase_url="https://example.test", secret_key="k", session=session)
+    rows = store.read_history("INFY", limit=5000)
+    assert len(rows) == 2472
+    assert [r["trading_date"] for r in rows] == sorted(r["trading_date"] for r in table)  # oldest first
+    assert len({r["trading_date"] for r in rows}) == 2472  # no duplicates across pages
+
+
+def test_history_read_respects_an_explicit_limit_and_a_server_cap_below_the_page_size():
+    from backend.services.daily_market_collection import SupabaseDailyBarStore
+
+    table = [{"symbol": "INFY", "trading_date": f"d{i:05d}", "close": 1.0, "adj_close": 1.0} for i in range(300, 0, -1)]
+    store = SupabaseDailyBarStore(supabase_url="https://example.test", secret_key="k", session=CappedSession(table, cap=100))
+    assert len(store.read_history("INFY", limit=250)) == 250
+    assert len(store.read_history("INFY", limit=5000)) == 300
+
+
+def test_forecast_store_reads_page_with_a_total_order():
+    from backend.services.volatility_forecast_store import SupabaseVolatilityForecastStore
+
+    table = [{**stored_row("2026-01-06"), "symbol": f"S{i:03d}"} for i in range(2300)]
+    session = CappedSession(table)
+    store = SupabaseVolatilityForecastStore(supabase_url="https://example.test", secret_key="k", session=session)
+    assert len(store.read_unscored()) == 2300
+    assert all("symbol.asc" in call["order"] and "model_version.asc" in call["order"] for call in session.calls)
+
+
+def test_short_listing_history_is_skipped_but_missing_data_still_fails():
+    history = FakeHistory({"INFY": make_series(1200, 1), "NEWCO": make_series(600, 2)})
+    store = FakeForecastStore()
+    report = job.publish(history, store, ["INFY", "NEWCO", "GHOST"], model_factory=numpy_ensemble)
+    assert report["published"] == 1
+    assert "NEWCO" in report["skipped_short_history"] and "600 bars" in report["skipped_short_history"]["NEWCO"]
+    assert set(report["failed"]) == {"GHOST"}  # no stored bars is a pipeline fault, not a skip
+
+
+def test_run_exits_zero_when_only_short_history_symbols_are_skipped(monkeypatch):
+    history = FakeHistory({"INFY": make_series(1200, 1), "NEWCO": make_series(600, 2)})
+    monkeypatch.setattr(job, "default_model", numpy_ensemble)
+    code = job.main(
+        ["--only", "publish", "--symbol", "INFY", "--symbol", "NEWCO"],
+        history_store=history,
+        forecast_store=FakeForecastStore(),
+    )
+    assert code == 0

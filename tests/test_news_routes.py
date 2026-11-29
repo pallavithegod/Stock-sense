@@ -79,6 +79,7 @@ def test_gnews_fetch_normalizes_article_and_uses_configured_search_params():
             "url": "https://example.test/article",
             "published_at": "2026-11-27T12:00:00Z",
             "source": "Example News",
+            "image": None,
         }
     ]
 

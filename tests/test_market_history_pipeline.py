@@ -24,11 +24,11 @@ from backend.services.validation import SYMBOL_RE
 # --- universe -----------------------------------------------------------------------
 
 
-def test_default_universe_is_fifty_unique_valid_symbols_including_the_original_four():
+def test_default_universe_has_unique_valid_symbols_including_the_original_four():
     symbols = [symbol for symbol, _ in DEFAULT_UNIVERSE]
 
-    assert len(symbols) == 50
-    assert len(set(symbols)) == 50
+    assert len(symbols) >= 50
+    assert len(set(symbols)) == len(symbols)
     assert {"INFY", "TCS", "SBIN", "RELIANCE"} <= set(symbols)
     assert all(SYMBOL_RE.match(symbol) for symbol in symbols), "every symbol must pass API validation"
     assert all(name.strip() for _, name in DEFAULT_UNIVERSE)
@@ -423,9 +423,9 @@ def test_backfill_all_universe_requests_every_symbol_with_a_ten_year_default(mon
     assert backfill_market_history.main(["--all-universe"]) == 0
 
     assert captured["period"] == "10y"
-    assert len(captured["symbols"]) == 50
+    assert len(captured["symbols"]) == len(DEFAULT_UNIVERSE)
     assert captured["pause"] > 0
-    assert json.loads(capsys.readouterr().out)["symbols_requested"] == 50
+    assert json.loads(capsys.readouterr().out)["symbols_requested"] == len(DEFAULT_UNIVERSE)
 
 
 def test_backfill_requires_symbols_or_all_universe():

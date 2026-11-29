@@ -44,6 +44,13 @@ class ForecastUnavailable(ValueError):
     """The history is too short or the forecast is not finite; nothing should be published."""
 
 
+class InsufficientHistory(ForecastUnavailable):
+    """The symbol has fewer bars than a calibrated forecast needs (for example a recent listing).
+
+    Not a pipeline fault: the symbol is skipped until enough history exists.
+    """
+
+
 def _fit_predict(model: Any, closes: np.ndarray, fit_end: int, origins: np.ndarray, horizon: int) -> np.ndarray:
     """Fit on ``closes[:fit_end]`` (origins purged by the horizon) and predict at ``origins``."""
     train_origins = np.arange(FIRST_ORIGIN, fit_end - horizon)
@@ -77,7 +84,7 @@ def build_forecast(
     if not (math.isfinite(last_traded_close) and last_traded_close > 0):
         raise ForecastUnavailable("the last traded close is not valid")
     if n < MIN_HISTORY + calibration_origins + horizon:
-        raise ForecastUnavailable(
+        raise InsufficientHistory(
             f"{n} bars is below the {MIN_HISTORY + calibration_origins + horizon} needed for a calibrated forecast"
         )
 

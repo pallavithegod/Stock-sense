@@ -66,3 +66,5 @@ HANDOFF_TO_KIRO.md
 *.migrate-lock
 
 mobile/android/app/google-services.json
+
+stocksense.egg-info/

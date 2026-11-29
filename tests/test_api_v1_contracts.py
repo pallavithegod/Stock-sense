@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from backend.domain.market.universe import DEFAULT_UNIVERSE
+
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -67,7 +69,7 @@ def test_v1_stocks_contract_uses_consistent_pagination(client):
     payload = response.get_json()
     _assert_success_envelope(payload, fixture)
     assert len(payload["data"]["stocks"]) == 2
-    assert payload["meta"]["pagination"] == {"limit": 2, "offset": 1, "total": 50, "next_offset": 3}
+    assert payload["meta"]["pagination"] == {"limit": 2, "offset": 1, "total": len(DEFAULT_UNIVERSE), "next_offset": 3}
 
 
 def test_v1_errors_use_the_canonical_error_envelope(client):

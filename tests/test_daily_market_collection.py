@@ -527,21 +527,25 @@ def test_supabase_history_read_returns_oldest_first_and_bounds_rows():
                 {"symbol": "INFY", "trading_date": "2026-11-24", "close": 110},
             ]
 
+    class EmptyResponse(Response):
+        def json(self):
+            return []
     class Session:
+        def __init__(self):
+            self.calls = []
         def get(self, url, **kwargs):
-            self.call = (url, kwargs)
-            return Response()
-
+            self.calls.append((url, kwargs))
+            # Like PostgREST: rows at offset 0, then an empty page.
+            return Response() if kwargs["params"]["offset"] == "0" else EmptyResponse()
     session = Session()
     store = SupabaseDailyBarStore(
         supabase_url="https://project.supabase.co",
         secret_key="sb_secret_test",
         session=session,
     )
-
     rows = store.read_history("infy.ns", limit=50000)
-
     assert [row["trading_date"] for row in rows] == ["2026-11-24", "2026-11-25"]
-    assert session.call[1]["params"]["limit"] == "5000"
-    assert "adj_close" in session.call[1]["params"]["select"]
-    assert session.call[1]["params"]["symbol"] == "eq.INFY"
+    first_params = session.calls[0][1]["params"]
+    assert first_params["limit"] == "1000"  # paged; the total is bounded at 5000 rows
+    assert "adj_close" in first_params["select"]
+    assert first_params["symbol"] == "eq.INFY"

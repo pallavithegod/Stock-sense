@@ -24,7 +24,7 @@ from typing import Any
 
 from backend.domain.market.universe import DEFAULT_UNIVERSE
 from backend.domain.predictions.market_model import _ordered_closes
-from backend.ml.forecasting import ForecastUnavailable, build_forecast, default_model, score_forecast
+from backend.ml.forecasting import ForecastUnavailable, InsufficientHistory, build_forecast, default_model, score_forecast
 from backend.services.daily_market_collection import MAX_HISTORY_READ_ROWS
 
 logger = logging.getLogger("stocksense.forecast_job")
@@ -45,13 +45,21 @@ def _history(history_store: Any, symbol: str) -> tuple[list[str], list[float], f
     return [d for d, _ in dated], [c for _, c in dated], last_traded
 
 
-def publish(history_store: Any, forecast_store: Any, symbols: list[str], *, model_factory=default_model) -> dict[str, Any]:
+def publish(history_store: Any, forecast_store: Any, symbols: list[str], *, model_factory=None) -> dict[str, Any]:
+    model_factory = model_factory or default_model
     rows: list[dict[str, Any]] = []
     failures: dict[str, str] = {}
+    skipped: dict[str, str] = {}
     for symbol in symbols:
         try:
             dates, closes, last_traded = _history(history_store, symbol)
             forecast = build_forecast(dates, closes, last_traded, model_factory=model_factory)
+        except InsufficientHistory as exc:
+            # A recent listing, not a fault. Reported (with its bar count) so a short
+            # backfill is still visible, but it does not fail the run.
+            skipped[symbol] = str(exc)
+            logger.info("forecast_skipped symbol=%s reason=%s", symbol, skipped[symbol])
+            continue
         except (ForecastUnavailable, ValueError, RuntimeError) as exc:
             failures[symbol] = f"{type(exc).__name__}: {exc}"[:300]
             logger.warning("forecast_failed symbol=%s reason=%s", symbol, failures[symbol])
@@ -59,7 +67,7 @@ def publish(history_store: Any, forecast_store: Any, symbols: list[str], *, mode
         rows.append({"symbol": symbol, **{k: forecast[k] for k in STORED_FIELDS if k != "symbol"}})
     if rows:
         forecast_store.upsert(rows)
-    return {"published": len(rows), "failed": failures}
+    return {"published": len(rows), "skipped_short_history": skipped, "failed": failures}
 
 
 def score(history_store: Any, forecast_store: Any) -> dict[str, Any]:

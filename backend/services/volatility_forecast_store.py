@@ -6,7 +6,7 @@ from typing import Any
 
 import requests
 
-from backend.services.daily_market_collection import _raise_for_status
+from backend.services.daily_market_collection import _raise_for_status, paged_get
 from backend.services.market_data import normalize_symbol
 
 TABLE = "volatility_forecasts"
@@ -28,19 +28,19 @@ class SupabaseVolatilityForecastStore:
             raise RuntimeError("Volatility forecasts require SUPABASE_URL and SUPABASE_SECRET_KEY.")
         return cls(supabase_url=url, secret_key=key)
 
-    def _get(self, params: dict[str, str], action: str) -> list[dict[str, Any]]:
-        response = self.session.get(
-            f"{self.supabase_url}/rest/v1/{TABLE}",
-            params=params,
-            headers={"apikey": self.secret_key},
-            timeout=20,
-        )
-        _raise_for_status(response, action)
-        rows = response.json()
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise RuntimeError("Supabase returned an invalid volatility-forecast response.")
-        return rows
+    #: A total order, so offset paging is stable (the table's primary key).
+    _ORDER_TAIL = ("symbol.asc", "horizon_days.asc", "model_version.asc")
 
+    def _get(self, params: dict[str, str], action: str, *, max_rows: int = MAX_READ_ROWS) -> list[dict[str, Any]]:
+        order = ",".join([params["order"], *(c for c in self._ORDER_TAIL if not params["order"].startswith(c.split(".")[0]))])
+        return paged_get(
+            self.session,
+            f"{self.supabase_url}/rest/v1/{TABLE}",
+            params={**params, "order": order},
+            headers={"apikey": self.secret_key},
+            max_rows=max_rows,
+            action=action,
+        )
     def upsert(self, rows: list[dict[str, Any]]) -> None:
         """Idempotent. Columns absent from a row are left untouched, so republishing a forecast
         never erases its scoring and scoring never rewrites the forecast."""
@@ -60,12 +60,12 @@ class SupabaseVolatilityForecastStore:
             _raise_for_status(response, f"upsert of {len(batch)} volatility forecasts")
 
     def latest_as_of_date(self) -> str | None:
-        rows = self._get({"select": "as_of_date", "order": "as_of_date.desc", "limit": "1"}, "newest forecast date read")
+        rows = self._get({"select": "as_of_date", "order": "as_of_date.desc"}, "newest forecast date read", max_rows=1)
         return str(rows[0]["as_of_date"])[:10] if rows else None
 
     def read_for_date(self, as_of_date: str) -> list[dict[str, Any]]:
         return self._get(
-            {"select": "*", "as_of_date": f"eq.{as_of_date}", "order": "symbol.asc", "limit": str(MAX_READ_ROWS)},
+            {"select": "*", "as_of_date": f"eq.{as_of_date}", "order": "symbol.asc"},
             "forecast read",
         )
 
@@ -78,19 +78,21 @@ class SupabaseVolatilityForecastStore:
                 "select": "*",
                 "symbol": f"eq.{normalized}",
                 "order": "as_of_date.desc",
-                "limit": str(max(1, min(int(limit), MAX_READ_ROWS))),
             },
             f"forecast history read for {normalized}",
+            max_rows=max(1, min(int(limit), MAX_READ_ROWS)),
         )
 
     def read_unscored(self, *, limit: int = MAX_READ_ROWS) -> list[dict[str, Any]]:
         return self._get(
-            {"select": "*", "scored_at": "is.null", "order": "as_of_date.asc", "limit": str(limit)},
+            {"select": "*", "scored_at": "is.null", "order": "as_of_date.asc"},
             "unscored forecast read",
+            max_rows=limit,
         )
 
     def read_scored(self, *, limit: int = MAX_READ_ROWS) -> list[dict[str, Any]]:
         return self._get(
-            {"select": "*", "scored_at": "not.is.null", "order": "as_of_date.desc", "limit": str(limit)},
+            {"select": "*", "scored_at": "not.is.null", "order": "as_of_date.desc"},
             "scored forecast read",
+            max_rows=limit,
         )

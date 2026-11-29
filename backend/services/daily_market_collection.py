@@ -62,6 +62,42 @@ def _raise_for_status(response: Any, action: str) -> None:
         raise SupabaseRequestError(action, getattr(exc, "response", None) or response) from exc
 
 
+#: Rows requested per call. Supabase/PostgREST caps a response at its ``max-rows`` setting
+#: (1000 by default) and silently returns only that many, whatever ``limit`` says, so any
+#: read that can exceed it must page.
+READ_PAGE_SIZE = 1000
+
+
+def paged_get(
+    session: Any,
+    url: str,
+    *,
+    params: dict[str, str],
+    headers: dict[str, str],
+    max_rows: int,
+    action: str,
+    page_size: int = READ_PAGE_SIZE,
+) -> list[dict[str, Any]]:
+    """GET up to ``max_rows`` rows by walking ``offset``. ``params`` must include a total, stable
+    ``order`` so pages never overlap or skip rows. Stops at the first empty page, so a server
+    cap smaller than ``page_size`` is still read completely."""
+    rows: list[dict[str, Any]] = []
+    while len(rows) < max_rows:
+        response = session.get(
+            url,
+            params={**params, "limit": str(min(page_size, max_rows - len(rows))), "offset": str(len(rows))},
+            headers=headers,
+            timeout=20,
+        )
+        _raise_for_status(response, action)
+        page = response.json()
+        if not isinstance(page, list) or not all(isinstance(row, dict) for row in page):
+            raise RuntimeError("Supabase returned an invalid response.")
+        if not page:
+            break
+        rows.extend(page)
+    return rows
+
 class StaleMarketHistoryError(RuntimeError):
     """A configured symbol has no stored bars or its newest bar is too old."""
 
@@ -265,23 +301,19 @@ class SupabaseDailyBarStore:
         if not normalized_symbol:
             raise ValueError("A valid symbol is required to read market history.")
         bounded_limit = max(1, min(int(limit), MAX_HISTORY_READ_ROWS))
-        response = self.session.get(
+        rows = paged_get(
+            self.session,
             f"{self.supabase_url}/rest/v1/market_daily_bars",
             params={
                 "select": "symbol,trading_date,close,adj_close",
                 "symbol": f"eq.{normalized_symbol}",
                 "order": "trading_date.desc",
-                "limit": str(bounded_limit),
             },
             headers={"apikey": self.secret_key},
-            timeout=20,
+            max_rows=bounded_limit,
+            action=f"history read for {normalized_symbol}",
         )
-        _raise_for_status(response, f"history read for {normalized_symbol}")
-        rows = response.json()
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise RuntimeError("Supabase returned an invalid market-history response.")
         return list(reversed(rows))
-
 
 class PartialCollectionError(RuntimeError):
     """Some symbols yielded no valid bars; the valid bars were still upserted."""
