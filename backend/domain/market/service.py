@@ -39,6 +39,7 @@ class MarketService:
             "display": quote_data.get("display") or display,
             "name": data.get("name", symbol),
             "exchange": "NSE" if str(display).upper().endswith(".NS") else "BSE",
+            "sector": data.get("sector"),
             "price": price,
             "current_price": current_price,
             "change_percent": quote_data.get("change_percent"),
@@ -89,7 +90,8 @@ class MarketService:
         data = self.universe.symbols.get(base_symbol)
         if not data:
             return None
-        return self._stock_row(base_symbol, data)
+        quote = self.market_data.quote(base_symbol, allow_stale=True) if self.market_data else None
+        return self._stock_row(base_symbol, data, quote=quote)
 
     def universe_payload(self) -> dict[str, Any]:
         rows = self.list_stocks(limit=len(self.universe.symbols) or 1)

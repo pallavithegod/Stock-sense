@@ -18,13 +18,24 @@ class StockSenseApi {
     return asMap(await client.get('/system/status'));
   }
 
-  Future<List<StockQuote>> stocks({int limit = 40}) async {
+  Future<List<StockQuote>> stocks({int limit = 100}) async {
     final payload = await client.get('/stocks', query: {'limit': limit});
     return extractRows(payload, [
       'stocks',
       'data',
       'results',
     ]).map(StockQuote.fromJson).toList();
+  }
+
+  Future<List<PricePoint>> stockHistory(String symbol) async {
+    final payload = await client.get(
+      '/stocks/${Uri.encodeComponent(symbol)}/history',
+    );
+    return extractRows(payload, [
+      'prices',
+      'history',
+      'data',
+    ]).map(PricePoint.fromJson).where((p) => p.close > 0).toList();
   }
 
   Future<List<StockQuote>> search(String query, {int limit = 30}) async {

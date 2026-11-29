@@ -21,11 +21,15 @@ class StockDetailScreen extends StatefulWidget {
 class _StockDetailScreenState extends State<StockDetailScreen> {
   StockQuote? quote;
   LivePrediction? prediction;
+  List<PricePoint> history = [];
   List<NewsArticle> news = [];
   Map<String, dynamic>? emotion;
   Map<String, dynamic>? futures;
   String? error;
   bool loading = true;
+  String range = '3M';
+
+  static const _ranges = ['1W', '1M', '3M', '6M', '1Y'];
 
   @override
   void initState() {
@@ -43,18 +47,20 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
     try {
       final results = await Future.wait([
         api.stock(widget.symbol),
-        api.livePrediction(widget.symbol),
-        api.symbolNews(widget.symbol),
-        api.emotionalState(widget.symbol),
-        api.futuresAnalysis(widget.symbol),
+        api.livePrediction(widget.symbol).catchError((_) => LivePrediction(symbol: widget.symbol, horizons: const [])),
+        api.stockHistory(widget.symbol).catchError((_) => <PricePoint>[]),
+        api.symbolNews(widget.symbol).catchError((_) => <NewsArticle>[]),
+        api.emotionalState(widget.symbol).catchError((_) => <String, dynamic>{}),
+        api.futuresAnalysis(widget.symbol).catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       setState(() {
         quote = results[0] as StockQuote;
         prediction = results[1] as LivePrediction;
-        news = results[2] as List<NewsArticle>;
-        emotion = results[3] as Map<String, dynamic>;
-        futures = results[4] as Map<String, dynamic>;
+        history = results[2] as List<PricePoint>;
+        news = results[3] as List<NewsArticle>;
+        emotion = results[4] as Map<String, dynamic>;
+        futures = results[5] as Map<String, dynamic>;
         loading = false;
       });
     } catch (err) {
@@ -66,15 +72,142 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
     }
   }
 
+  List<PricePoint> get _filteredHistory {
+    if (history.isEmpty) return const [];
+    final count = switch (range) {
+      '1W' => 7,
+      '1M' => 22,
+      '3M' => 66,
+      '6M' => 132,
+      _ => history.length,
+    };
+    if (history.length <= count) return history;
+    return history.sublist(history.length - count);
+  }
+
+  Future<void> _showAlertDialog() async {
+    final currentPrice = quote?.price ??
+        (_filteredHistory.isNotEmpty ? _filteredHistory.last.close : null);
+    final controller = TextEditingController(
+      text: currentPrice != null ? currentPrice.toStringAsFixed(2) : '',
+    );
+    var above = true;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: Groww.card,
+          title: Text('Set Price Alert · ${widget.symbol}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Text('Above ≥'),
+                      selected: above,
+                      onSelected: (_) => setDialogState(() => above = true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: const Text('Below ≤'),
+                      selected: !above,
+                      onSelected: (_) => setDialogState(() => above = false),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Target Price (₹)',
+                  prefixText: '₹ ',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final val = double.tryParse(controller.text.trim());
+                if (val == null || val <= 0) return;
+                await context.read<AppState>().addPriceAlert(
+                  widget.symbol,
+                  val,
+                  above: above,
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Alert set for ${widget.symbol} ${above ? '≥' : '≤'} ${money(val)}',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Save Alert'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final app = context.watch<AppState>();
     final stock = quote;
-    final up = (stock?.changePercent ?? 0) >= 0;
+    final watched = app.isWatched(widget.symbol);
+    final symbolAlerts = app.customAlerts
+        .where((a) => a.symbol == widget.symbol.toUpperCase())
+        .toList();
+
+    final pts = _filteredHistory;
+    final spots = _spots(pts, prediction, (stock?.changePercent ?? 0) >= 0);
+    final periodFirst = pts.isNotEmpty ? pts.first.close : null;
+    final periodLast = pts.isNotEmpty ? pts.last.close : stock?.price;
+    final periodReturnPct = (periodFirst != null && periodFirst > 0 && periodLast != null)
+        ? ((periodLast - periodFirst) / periodFirst) * 100
+        : stock?.changePercent;
+    final up = (periodReturnPct ?? 0) >= 0;
+
+    final periodHigh = pts.isEmpty
+        ? null
+        : pts.map((p) => p.high ?? p.close).reduce((a, b) => a > b ? a : b);
+    final periodLow = pts.isEmpty
+        ? null
+        : pts.map((p) => p.low ?? p.close).reduce((a, b) => a < b ? a : b);
+
     return Scaffold(
       backgroundColor: Groww.bg,
       appBar: AppBar(
         title: Text(stock?.ticker ?? widget.symbol),
         actions: [
+          IconButton(
+            tooltip: watched ? 'Remove from Watchlist' : 'Add to Watchlist',
+            onPressed: () => app.toggleWatchlist(widget.symbol),
+            icon: Icon(
+              watched ? Icons.star_rounded : Icons.star_outline_rounded,
+              color: watched ? const Color(0xFFF59E0B) : null,
+            ),
+          ),
+          IconButton(
+            tooltip: 'Set Price Alert',
+            onPressed: _showAlertDialog,
+            icon: const Icon(Icons.notifications_active_outlined),
+          ),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh_rounded)),
         ],
       ),
@@ -89,7 +222,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                     context,
                     mode: 'buy',
                     symbol: widget.symbol,
-                    price: stock?.price,
+                    price: stock?.price ?? periodLast,
                   ),
                   child: const Text('Buy'),
                 ),
@@ -102,7 +235,7 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
                     context,
                     mode: 'sell',
                     symbol: widget.symbol,
-                    price: stock?.price,
+                    price: stock?.price ?? periodLast,
                   ),
                   child: const Text('Sell'),
                 ),
@@ -117,52 +250,162 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             ErrorBanner(error),
-            Text(
-              stock?.title ?? widget.symbol,
-              style: const TextStyle(color: Groww.muted),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    stock?.title ?? widget.symbol,
+                    style: const TextStyle(color: Groww.muted),
+                  ),
+                ),
+                if (stock?.sector != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Groww.card,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Groww.line),
+                    ),
+                    child: Text(
+                      stock!.sector!,
+                      style: const TextStyle(
+                        color: Groww.muted,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             Text(
-              money(stock?.price),
+              money(stock?.price ?? periodLast),
               style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800),
             ),
             Text(
-              '${percent(stock?.changePercent)}  ${stock?.exchange ?? ''}',
+              '${percent(periodReturnPct)}  ${pts.isNotEmpty ? '($range)' : ''}  ${stock?.exchange ?? 'NSE'}',
               style: TextStyle(
-                color: Groww.pnl(stock?.changePercent),
+                color: Groww.pnl(periodReturnPct),
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 180,
-              child: AppCard(
-                child: LineChart(
-                  LineChartData(
-                    minY: 0,
-                    maxY: 2,
-                    gridData: const FlGridData(show: false),
-                    titlesData: const FlTitlesData(show: false),
-                    borderData: FlBorderData(show: false),
-                    lineBarsData: [
-                      LineChartBarData(
-                        isCurved: true,
-                        color: up ? Groww.green : Groww.red,
-                        barWidth: 2.6,
-                        belowBarData: BarAreaData(
-                          show: true,
-                          color: (up ? Groww.green : Groww.red).withValues(
-                            alpha: 0.12,
+            const SizedBox(height: 14),
+            AppCard(
+              padding: const EdgeInsets.fromLTRB(12, 16, 12, 12),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: 185,
+                    child: LineChart(
+                      LineChartData(
+                        gridData: const FlGridData(show: false),
+                        titlesData: const FlTitlesData(show: false),
+                        borderData: FlBorderData(show: false),
+                        lineTouchData: LineTouchData(
+                          touchTooltipData: LineTouchTooltipData(
+                            getTooltipItems: (touchedSpots) {
+                              return touchedSpots.map((spot) {
+                                final idx = spot.x.toInt();
+                                final label = (pts.isNotEmpty && idx >= 0 && idx < pts.length)
+                                    ? '${pts[idx].date}\n${money(spot.y)}'
+                                    : money(spot.y);
+                                return LineTooltipItem(
+                                  label,
+                                  const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                );
+                              }).toList();
+                            },
                           ),
                         ),
-                        dotData: const FlDotData(show: false),
-                        spots: _spots(prediction, up),
+                        lineBarsData: [
+                          LineChartBarData(
+                            isCurved: true,
+                            color: up ? Groww.green : Groww.red,
+                            barWidth: 2.4,
+                            belowBarData: BarAreaData(
+                              show: true,
+                              color: (up ? Groww.green : Groww.red).withValues(
+                                alpha: 0.12,
+                              ),
+                            ),
+                            dotData: const FlDotData(show: false),
+                            spots: spots,
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: _ranges.map((r) {
+                      final active = range == r;
+                      return GestureDetector(
+                        onTap: () => setState(() => range = r),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: active
+                                ? Groww.green.withValues(alpha: 0.16)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            r,
+                            style: TextStyle(
+                              color: active ? Groww.green : Groww.muted,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (periodHigh != null && periodLow != null) ...[
+                    const Divider(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _StatCol('$range Low', money(periodLow)),
+                        _StatCol('$range High', money(periodHigh)),
+                        _StatCol(
+                          '$range Return',
+                          percent(periodReturnPct),
+                          color: Groww.pnl(periodReturnPct),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
+            if (symbolAlerts.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const SectionLabel('Your price alerts'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: symbolAlerts
+                    .map(
+                      (a) => Chip(
+                        label: Text(
+                          '${a.above ? '≥' : '≤'} ${money(a.targetPrice)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onDeleted: () => app.removePriceAlert(a.id),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
             const SizedBox(height: 16),
             const SectionLabel('Live prediction horizons'),
             if (loading)
@@ -280,22 +523,31 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
     );
   }
 
-  List<FlSpot> _spots(LivePrediction? prediction, bool up) {
-    if (prediction == null || prediction.horizons.isEmpty) {
+  List<FlSpot> _spots(
+    List<PricePoint> pts,
+    LivePrediction? prediction,
+    bool up,
+  ) {
+    if (pts.isNotEmpty) {
       return [
-        const FlSpot(0, 1),
-        FlSpot(1, up ? 1.1 : 0.9),
-        FlSpot(2, up ? 1.18 : 0.84),
-        FlSpot(3, up ? 1.12 : 0.88),
-        FlSpot(4, up ? 1.3 : 0.76),
+        for (var i = 0; i < pts.length; i++) FlSpot(i.toDouble(), pts[i].close),
+      ];
+    }
+    if (prediction != null && prediction.horizons.isNotEmpty) {
+      return [
+        for (var i = 0; i < prediction.horizons.length; i++)
+          FlSpot(
+            i.toDouble(),
+            1 + ((prediction.horizons[i].returnPercent ?? 0) / 100),
+          ),
       ];
     }
     return [
-      for (var i = 0; i < prediction.horizons.length; i++)
-        FlSpot(
-          i.toDouble(),
-          1 + ((prediction.horizons[i].returnPercent ?? 0) / 100),
-        ),
+      const FlSpot(0, 1),
+      FlSpot(1, up ? 1.1 : 0.9),
+      FlSpot(2, up ? 1.18 : 0.84),
+      FlSpot(3, up ? 1.12 : 0.88),
+      FlSpot(4, up ? 1.3 : 0.76),
     ];
   }
 
@@ -320,5 +572,30 @@ class _StockDetailScreenState extends State<StockDetailScreen> {
         .take(4)
         .map((entry) => '${titleize(entry.key)}: ${entry.value}')
         .join('\n');
+  }
+}
+
+class _StatCol extends StatelessWidget {
+  const _StatCol(this.label, this.value, {this.color});
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Text(label, style: const TextStyle(color: Groww.muted, fontSize: 11)),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 13,
+            color: color ?? Groww.text,
+          ),
+        ),
+      ],
+    );
   }
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,11 +17,85 @@ class AppState extends ChangeNotifier {
         demoToken: _prefs.getString('demo_token'),
       ) {
     api = StockSenseApi(client);
+    _loadLocalPrefs();
   }
 
   final SharedPreferences _prefs;
   final ApiClient client;
   late final StockSenseApi api;
+
+  static const List<String> _defaultWatchlist = [
+    'RELIANCE',
+    'TCS',
+    'HDFCBANK',
+    'INFY',
+    'ETERNAL',
+    'HAL',
+  ];
+
+  Set<String> watchlist = {..._defaultWatchlist};
+  List<UserPriceAlert> customAlerts = [];
+
+  void _loadLocalPrefs() {
+    final savedWatch = _prefs.getStringList('watchlist');
+    if (savedWatch != null && savedWatch.isNotEmpty) {
+      watchlist = savedWatch.map((e) => e.toUpperCase()).toSet();
+    }
+    final rawAlerts = _prefs.getString('custom_alerts');
+    if (rawAlerts != null && rawAlerts.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAlerts);
+        if (decoded is List) {
+          customAlerts = decoded
+              .whereType<Map>()
+              .map((e) => UserPriceAlert.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+        }
+      } catch (_) {}
+    }
+  }
+
+  bool isWatched(String symbol) => watchlist.contains(symbol.toUpperCase());
+
+  Future<void> toggleWatchlist(String symbol) async {
+    final key = symbol.toUpperCase();
+    if (watchlist.contains(key)) {
+      watchlist.remove(key);
+    } else {
+      watchlist.add(key);
+    }
+    await _prefs.setStringList('watchlist', watchlist.toList()..sort());
+    notifyListeners();
+  }
+
+  Future<void> addPriceAlert(
+    String symbol,
+    double targetPrice, {
+    required bool above,
+  }) async {
+    final alert = UserPriceAlert(
+      id: '${symbol.toUpperCase()}_${DateTime.now().millisecondsSinceEpoch}',
+      symbol: symbol.toUpperCase(),
+      targetPrice: targetPrice,
+      above: above,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    customAlerts = [alert, ...customAlerts];
+    await _prefs.setString(
+      'custom_alerts',
+      jsonEncode(customAlerts.map((e) => e.toJson()).toList()),
+    );
+    notifyListeners();
+  }
+
+  Future<void> removePriceAlert(String id) async {
+    customAlerts = customAlerts.where((a) => a.id != id).toList();
+    await _prefs.setString(
+      'custom_alerts',
+      jsonEncode(customAlerts.map((e) => e.toJson()).toList()),
+    );
+    notifyListeners();
+  }
 
   bool bootstrapping = true;
   bool refreshing = false;

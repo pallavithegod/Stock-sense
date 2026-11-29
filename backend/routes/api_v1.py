@@ -55,6 +55,7 @@ def _stock_dto(row: dict[str, Any]) -> StockDTO:
         symbol=str(row.get("symbol") or ""),
         name=row.get("name"),
         exchange=row.get("exchange"),
+        sector=row.get("sector"),
         display=row.get("display"),
         price=_float_or_none(row.get("price")),
         current_price=_float_or_none(row.get("current_price")),
@@ -266,8 +267,14 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
         row = services.market.get_stock(symbol)
         if row is None:
             return jsonify(error_payload(f"Unknown symbol: {symbol}", code="STOCK_NOT_FOUND")), 404
-        meta = provenance(provider="static_market_universe", stale=True, quality_status=row.get("data_quality") or "unavailable")
+        meta = provenance(provider=row.get("provider") or "static_market_universe", stale=bool(row.get("stale", True)), quality_status=row.get("data_quality") or "unavailable")
         return jsonify(success_payload(_stock_dto(row), provenance_meta=meta))
+
+    @blueprint.get("/api/v1/stocks/<symbol>/history")
+    def stock_history(symbol: str):
+        payload = services.market.stock_history_payload(symbol)
+        meta = provenance(provider="market_history", stale=not bool(payload.get("prices")), quality_status=payload.get("data_quality") or "unavailable")
+        return jsonify(success_payload(payload, provenance_meta=meta))
 
     @blueprint.get("/api/v1/portfolio")
     def portfolio():

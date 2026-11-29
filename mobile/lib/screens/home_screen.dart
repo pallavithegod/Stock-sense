@@ -8,6 +8,7 @@ import '../theme/app_theme.dart';
 import '../utils/format.dart';
 import '../widgets/ui.dart';
 import 'news_screen.dart';
+import 'research_screen.dart';
 import 'stock_detail_screen.dart';
 import 'trade_sheet.dart';
 
@@ -18,9 +19,32 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final indices = app.dashboard?.indices ?? [];
-    final watchlist = app.dashboard?.topStocks.isNotEmpty == true
-        ? app.dashboard!.topStocks
-        : app.stocks;
+    final liveMap = <String, StockQuote>{
+      for (final s in app.dashboard?.topStocks ?? const <StockQuote>[])
+        s.symbol.toUpperCase(): s,
+    };
+    final allMerged = app.stocks
+        .map((s) => liveMap[s.symbol.toUpperCase()] ?? s)
+        .toList();
+
+    final watchlist = allMerged
+        .where((s) => app.isWatched(s.symbol))
+        .toList();
+    final displayWatchlist = watchlist.isNotEmpty
+        ? watchlist
+        : (app.dashboard?.topStocks.isNotEmpty == true
+            ? app.dashboard!.topStocks
+            : app.stocks);
+
+    final movers = (app.dashboard?.topStocks.isNotEmpty == true
+            ? List<StockQuote>.from(app.dashboard!.topStocks)
+            : List<StockQuote>.from(allMerged))
+        .where((s) => s.changePercent != null)
+        .toList()
+      ..sort(
+        (a, b) => (b.changePercent ?? 0).compareTo(a.changePercent ?? 0),
+      );
+
     final pnl = app.portfolioPnl;
     final invested = app.investedValue;
     final current = app.portfolioValue;
@@ -32,13 +56,39 @@ class HomeScreen extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
         children: [
-          const Text(
-            'Good to go',
-            style: TextStyle(color: Groww.muted, fontSize: 13),
-          ),
-          const Text(
-            'StockSense',
-            style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+          Row(
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'NSE · BSE Live',
+                      style: TextStyle(color: Groww.muted, fontSize: 12),
+                    ),
+                    Text(
+                      'StockSense',
+                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Groww.green.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '${app.stocks.length} stocks',
+                  style: const TextStyle(
+                    color: Groww.green,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           ErrorBanner(app.globalError),
@@ -90,6 +140,69 @@ class HomeScreen extends StatelessWidget {
                 );
               },
             ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _QuickAction(
+                  icon: Icons.newspaper_rounded,
+                  label: 'News',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const NewsScreen()),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickAction(
+                  icon: Icons.analytics_outlined,
+                  label: 'Research',
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ResearchScreen()),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickAction(
+                  icon: Icons.star_rounded,
+                  label: 'Watch (${app.watchlist.length})',
+                  onTap: () {
+                    if (displayWatchlist.isNotEmpty) {
+                      final first = displayWatchlist.first;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => StockDetailScreen(
+                            symbol: first.symbol,
+                            seed: first,
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickAction(
+                  icon: Icons.notifications_active_outlined,
+                  label: 'Alerts (${app.alerts.length + app.customAlerts.length})',
+                  onTap: () {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          '${app.customAlerts.length} custom price alerts active. Tap any stock to add one.',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
           AppCard(
@@ -154,7 +267,10 @@ class HomeScreen extends StatelessWidget {
                       child: _MiniStat('Holdings', '${app.holdings.length}'),
                     ),
                     Expanded(
-                      child: _MiniStat('Alerts', '${app.alerts.length}'),
+                      child: _MiniStat(
+                        'Alerts',
+                        '${app.alerts.length + app.customAlerts.length}',
+                      ),
                     ),
                   ],
                 ),
@@ -180,23 +296,85 @@ class HomeScreen extends StatelessWidget {
               ),
             ],
           ),
+          if (movers.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionLabel('Top movers'),
+            SizedBox(
+              height: 102,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: movers.length.clamp(0, 8),
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (context, index) {
+                  final stock = movers[index];
+                  return SizedBox(
+                    width: 152,
+                    child: AppCard(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => StockDetailScreen(
+                            symbol: stock.symbol,
+                            seed: stock,
+                          ),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            stock.ticker,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            stock.sector ?? 'NSE',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Groww.muted,
+                              fontSize: 11,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            money(stock.price),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            percent(stock.changePercent),
+                            style: TextStyle(
+                              color: Groww.pnl(stock.changePercent),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           SectionLabel(
-            'Watchlist',
+            'Your watchlist',
             action: Text(
-              '${watchlist.length} stocks',
+              '${displayWatchlist.length} pinned',
               style: const TextStyle(color: Groww.muted),
             ),
           ),
-          if (app.bootstrapping && watchlist.isEmpty)
+          if (app.bootstrapping && displayWatchlist.isEmpty)
             const SkeletonList()
-          else if (watchlist.isEmpty)
+          else if (displayWatchlist.isEmpty)
             const EmptyState(
               title: 'No stocks yet',
               detail: 'Start the Flask API so the NSE/BSE universe can load.',
             )
           else
-            ...watchlist.take(8).map((stock) => _StockTile(stock: stock)),
+            ...displayWatchlist
+                .take(10)
+                .map((stock) => _StockTile(stock: stock)),
           const SizedBox(height: 8),
           SectionLabel(
             'Market news',
@@ -264,6 +442,38 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
+class _QuickAction extends StatelessWidget {
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+      onTap: onTap,
+      child: Column(
+        children: [
+          Icon(icon, color: Groww.green, size: 20),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MiniStat extends StatelessWidget {
   const _MiniStat(this.label, this.value);
   final String label;
@@ -311,7 +521,10 @@ class _StockTile extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                   Text(
-                    stock.title,
+                    [
+                      stock.title,
+                      stock.sector,
+                    ].whereType<String>().join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Groww.muted, fontSize: 12),
@@ -323,17 +536,22 @@ class _StockTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  money(stock.price),
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  percent(stock.changePercent),
+                  stock.price != null ? money(stock.price) : 'Tap for live',
                   style: TextStyle(
-                    color: Groww.pnl(stock.changePercent),
                     fontWeight: FontWeight.w700,
-                    fontSize: 12,
+                    fontSize: stock.price != null ? 14 : 12,
+                    color: stock.price != null ? Groww.text : Groww.muted,
                   ),
                 ),
+                if (stock.changePercent != null)
+                  Text(
+                    percent(stock.changePercent),
+                    style: TextStyle(
+                      color: Groww.pnl(stock.changePercent),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
               ],
             ),
           ],
