@@ -12,7 +12,6 @@ export function AuthPage() {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-
   const effectiveMode = recovery ? 'recovery' : mode
   const isReset = effectiveMode === 'reset'
   const isSignUp = effectiveMode === 'sign-up'
@@ -32,11 +31,7 @@ export function AuthPage() {
         setMessage('Your password has been updated.')
       } else if (isSignUp) {
         const hasSession = await signUp(email, password)
-        setMessage(
-          hasSession
-            ? 'Your account is ready.'
-            : 'Account created. Check your email to confirm your address before signing in.',
-        )
+        setMessage(hasSession ? 'Your account is ready.' : 'Account created. Check your email to confirm your address before signing in.')
       } else {
         await signIn(email, password)
         setMessage('Signed in successfully.')
@@ -48,87 +43,41 @@ export function AuthPage() {
     }
   }
 
-  function changeMode(nextMode: AuthMode) {
-    setMode(nextMode)
+  function changeMode(next: AuthMode) {
+    setMode(next)
     setError(null)
     setMessage(null)
   }
 
   return (
-    <section className="mx-auto max-w-lg rounded-xl border border-white/10 bg-slate-950/70 p-6 shadow-2xl sm:p-8">
-      <p className="text-sm font-semibold uppercase tracking-[0.18em] text-cyan-300">Personal portfolio</p>
-      <h2 className="mt-2 text-2xl font-semibold text-white">
-        {isReset || isRecovery ? 'Reset your password' : isSignUp ? 'Create your account' : 'Sign in to StockSense'}
-      </h2>
-      <p className="mt-2 text-sm leading-6 text-slate-400">
-        Market pages remain public. Sign in to securely view and manage your own portfolio.
-      </p>
-
-      {!configured ? (
-        <p role="alert" className="mt-5 rounded-md border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-100">
-          Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the frontend deployment.
-        </p>
-      ) : null}
-      {initializationError ? (
-        <p role="alert" className="mt-5 rounded-md border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-200">
-          Could not restore your sign-in session: {initializationError}
-        </p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="mt-5 rounded-md border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-200">
-          {error}
-        </p>
-      ) : null}
-      {message ? (
-        <p role="status" className="mt-5 rounded-md border border-emerald-400/30 bg-emerald-400/10 p-3 text-sm text-emerald-200">
-          {message}
-        </p>
-      ) : null}
-
-      <form className="mt-6 space-y-4" onSubmit={(event) => void submit(event)}>
-        <label className="block text-sm text-slate-300">
-          Email
-          <input
-            autoComplete="email"
-            className="mt-1.5 w-full rounded-md border border-white/10 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-cyan-400"
-            disabled={!configured || submitting}
-            onChange={(event) => setEmail(event.target.value)}
-            required
-            type="email"
-            value={email}
-          />
+    <section className="card auth-card">
+      <p className="auth-kicker">Personal portfolio</p>
+      <h2 className="auth-title">{isReset || isRecovery ? 'Reset your password' : isSignUp ? 'Create your account' : 'Sign in to StockSense'}</h2>
+      <p className="muted">Market pages stay public. Sign in to view and manage your own portfolio.</p>
+      {!configured ? <p className="banner-warn" role="alert">Authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the frontend deployment.</p> : null}
+      {initializationError ? <p className="banner-error" role="alert">Could not restore your sign-in session: {initializationError}</p> : null}
+      {error ? <p className="banner-error" role="alert">{error}</p> : null}
+      {message ? <p className="banner-ok" role="status">{message}</p> : null}
+      <form className="auth-form" onSubmit={(event) => void submit(event)}>
+        <label>Email
+          <input autoComplete="email" disabled={!configured || submitting} onChange={(event) => setEmail(event.target.value)} required type="email" value={email} />
         </label>
         {!isReset ? (
-          <label className="block text-sm text-slate-300">
-            {isRecovery ? 'New password' : 'Password'}
-            <input
-              autoComplete={isSignUp || isRecovery ? 'new-password' : 'current-password'}
-              className="mt-1.5 w-full rounded-md border border-white/10 bg-slate-900 px-3 py-2.5 text-white outline-none focus:border-cyan-400"
-              disabled={!configured || submitting}
-              minLength={8}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-              type="password"
-              value={password}
-            />
+          <label>{isRecovery ? 'New password' : 'Password'}
+            <input autoComplete={isSignUp || isRecovery ? 'new-password' : 'current-password'} disabled={!configured || submitting} minLength={8} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
           </label>
         ) : null}
-        <button
-          className="w-full rounded-md bg-cyan-300 px-4 py-2.5 font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:opacity-50"
-          disabled={!configured || submitting}
-          type="submit"
-        >
+        <button className="btn btn--primary" disabled={!configured || submitting} type="submit">
           {submitting ? 'Please wait...' : isReset ? 'Send reset link' : isRecovery ? 'Save new password' : isSignUp ? 'Create account' : 'Sign in'}
         </button>
       </form>
-
-      <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-sm text-cyan-300">
+      <div className="auth-links">
         {effectiveMode !== 'sign-in' && !isRecovery ? (
-          <button type="button" onClick={() => changeMode('sign-in')}>Back to sign in</button>
+          <button className="link-btn" onClick={() => changeMode('sign-in')} type="button">Back to sign in</button>
         ) : effectiveMode === 'sign-in' ? (
           <>
-            <button type="button" onClick={() => changeMode('sign-up')}>Create an account</button>
-            <button type="button" onClick={() => changeMode('reset')}>Forgot password?</button>
+            <button className="link-btn" onClick={() => changeMode('sign-up')} type="button">Create an account</button>
+            <button className="link-btn" onClick={() => changeMode('reset')} type="button">Forgot password?</button>
           </>
         ) : null}
       </div>

@@ -1,206 +1,181 @@
 import { useCallback, useMemo } from 'react'
-import { getUniverse } from '../api/stocks'
-import { DataStatus } from '../components/DataStatus'
-import { MetricCard } from '../components/MetricCard'
-import { SectionHeader } from '../components/SectionHeader'
-import { StatePanel } from '../components/StatePanel'
-import { useQuery } from '../query/useQuery'
-import { usePredictionsQuery, useScorecardQuery } from '../query/sharedQueries'
-import { statusFromProvenance } from '../utils/dataStatus'
-import { formatNumber, formatRate } from '../utils/format'
-import { normalizePredictionRow } from '../utils/predictionAdapter'
-import { riskCounts } from '../utils/rangeFormat'
-import type { DataStatus as DataStatusValue } from '../types/provenance'
+import { ChartCanvas } from '../components/ChartCanvas'
+import { GlobalSearch } from '../components/GlobalSearch'
+import { Bar, CardTitle, Loading, PageHeader, RegimeBadge, SampleTag } from '../components/ui'
+import { ENGINE_SAMPLES } from '../data/samples'
+import type { EngineSample } from '../data/samples'
+import { useIntel, useSymbolData } from '../data/useIntel'
+import { useSelection } from '../state/SelectionContext'
+import { cx, formatNumber } from '../utils/format'
+import { formatRangePct, formatRangePrice } from '../utils/rangeFormat'
+import { closesOf, lastMoveZ, momentum, volumeRatio } from '../utils/technicals'
+import type { Regime } from '../data/intel'
 
-type SectorRow = { sector: string; stocks: number; forecasted: number; avgMove?: number; elevated: number }
+const STATUS_TONE: Record<EngineSample['status'], string> = {
+  NOMINAL: 'ok',
+  OK: 'ok',
+  SAFE: 'ok',
+  CAUTION: 'warn',
+  WARNING: 'bad',
+  UNKNOWN: 'mute',
+}
 
-const ESTIMATE_DETAIL =
-  'Aggregated from the published 5-day volatility forecasts. Averages are simple means across the stocks in each sector.'
+const REGIME_STATUS: Record<Regime, EngineSample['status']> = { Low: 'OK', Moderate: 'CAUTION', Elevated: 'WARNING' }
 
-// Legacy analytics the backend has no data for. Listed so the gap is visible instead of faked.
-const UNSUPPORTED = [
-  ['Market trends over time', 'No historical market-trend endpoint exists.'],
-  ['Confidence distribution', 'Forecasts carry no confidence score by design.'],
-  ['Prediction accuracy by timeframe', 'Only the 5-day horizon is forecast and scored.'],
-  ['Technical indicators and key factors', 'The stock analysis endpoint returns empty indicators.'],
-  ['Top model features', 'No feature-importance data is published.'],
-] as const
+type Engine = { name: string; value: string; status: EngineSample['status']; live: boolean }
 
 export function AnalyticsPage() {
-  const predictions = usePredictionsQuery()
-  const scorecard = useScorecardQuery()
-  const loadUniverse = useCallback((signal: AbortSignal) => getUniverse({ signal }), [])
-  const universe = useQuery({ key: ['stocks', 'universe'], queryFn: loadUniverse, retry: 1, staleMs: 300_000 })
+  const { focusSymbol, setFocusSymbol, openAnalysis } = useSelection()
+  const intel = useIntel()
+  const data = useSymbolData(focusSymbol, { news: false })
+  const row = intel.rows.find((item) => item.symbol === focusSymbol)
+  const entry = intel.directory.get(focusSymbol)
+  const bars = useMemo(() => data.history.data?.data.prices ?? [], [data.history.data])
+  const closes = useMemo(() => closesOf(bars), [bars])
+  const scored = (data.forecast.data?.data.history ?? []).filter((item) => item.outcome)
 
-  const rows = useMemo(
-    () => (predictions.data?.data.rows ?? []).map(normalizePredictionRow).filter((row) => row.forecast),
-    [predictions.data],
-  )
-  const status: DataStatusValue = rows.length ? statusFromProvenance(predictions.data?.meta?.provenance) : 'unavailable'
-  const risk = riskCounts(rows)
-  const board = scorecard.data?.data
-  const boardStatus: DataStatusValue = scorecard.data ? statusFromProvenance(scorecard.data.meta?.provenance) : 'unavailable'
-
-  const sectors = useMemo<SectorRow[]>(() => {
-    const byRow = new Map(rows.map((row) => [row.symbol, row]))
-    const groups = new Map<string, SectorRow & { total: number }>()
-    for (const stock of universe.data?.data ?? []) {
-      const sector = stock.sector || 'Other'
-      const group = groups.get(sector) ?? { sector, stocks: 0, forecasted: 0, avgMove: undefined, elevated: 0, total: 0 }
-      group.stocks += 1
-      const row = byRow.get(stock.symbol)
-      if (row?.forecast?.expectedVolatilityPct !== undefined) {
-        group.forecasted += 1
-        group.total += row.forecast.expectedVolatilityPct
-        if (row.risk?.toLowerCase().startsWith('elevated')) group.elevated += 1
+  const engines = useMemo<Engine[]>(() => {
+    const mom = momentum(closes)
+    const vr = volumeRatio(bars)
+    const z = lastMoveZ(closes)
+    const ratios = scored
+      .map((item) => (item.outcome ? item.outcome.realized_volatility_pct / item.expected_volatility_pct : NaN))
+      .filter((value) => Number.isFinite(value))
+    const drift = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : undefined
+    return ENGINE_SAMPLES.map((engine) => {
+      switch (engine.live) {
+        case 'regime':
+          return row ? { name: engine.name, value: row.regime, status: REGIME_STATUS[row.regime], live: true } : { ...engine, live: false }
+        case 'volcluster':
+          return row ? { name: engine.name, value: `${row.annVol.toFixed(1)}% ann.`, status: REGIME_STATUS[row.regime], live: true } : { ...engine, live: false }
+        case 'momentum':
+          return mom !== undefined ? { name: engine.name, value: `${mom >= 0 ? '+' : ''}${mom.toFixed(1)}% 20D`, status: 'NOMINAL', live: true } : { ...engine, live: false }
+        case 'volume':
+          return vr !== undefined ? { name: engine.name, value: `${vr.toFixed(2)}x avg`, status: vr > 2 ? 'CAUTION' : 'OK', live: true } : { ...engine, live: false }
+        case 'drift':
+          return drift !== undefined
+            ? { name: engine.name, value: `${drift.toFixed(2)}x`, status: drift > 1.25 || drift < 0.8 ? 'CAUTION' : 'OK', live: true }
+            : { ...engine, value: 'Pending', live: false }
+        case 'anomaly':
+          return z !== undefined
+            ? { name: engine.name, value: `z ${z.toFixed(1)}`, status: Math.abs(z) > 3 ? 'WARNING' : Math.abs(z) > 2 ? 'CAUTION' : 'SAFE', live: true }
+            : { ...engine, live: false }
+        default:
+          return { name: engine.name, value: engine.value, status: engine.status, live: false }
       }
-      groups.set(sector, group)
-    }
-    return [...groups.values()]
-      .map(({ total, ...group }) => ({ ...group, avgMove: group.forecasted ? total / group.forecasted : undefined }))
-      .sort((a, b) => (b.avgMove ?? -1) - (a.avgMove ?? -1))
-  }, [rows, universe.data])
+    })
+  }, [bars, closes, row, scored])
+  const liveCount = engines.filter((engine) => engine.live).length
 
-  const topMoves = useMemo(
-    () => [...rows].sort((a, b) => (b.forecast?.expectedVolatilityPct ?? 0) - (a.forecast?.expectedVolatilityPct ?? 0)).slice(0, 10),
-    [rows],
+  const coneBuild = useCallback(
+    () => {
+      const horizon = row?.horizon ?? 5
+      const price = row?.price ?? 0
+      const days = Array.from({ length: horizon + 1 }, (_, index) => index)
+      const at = (pct: number | undefined) => days.map((t) => (pct === undefined || !price ? null : price * (1 + (pct / 100) * Math.sqrt(t / horizon))))
+      const line = (label: string, data: Array<number | null>, color: string, extra: Record<string, unknown> = {}) => ({ label, data, borderColor: color, borderWidth: 1.6, pointRadius: 0, tension: 0.3, ...extra })
+      return {
+        type: 'line' as const,
+        data: {
+          labels: days.map((t) => (t === 0 ? 'Now' : `D+${t}`)),
+          datasets: [
+            line('P95', at(row?.high90Pct), 'rgba(79,209,197,0.5)', { fill: 3, backgroundColor: 'rgba(79,209,197,0.07)' }),
+            line('P90', at(row?.high80Pct), '#4fd1c5', { fill: 2, backgroundColor: 'rgba(79,209,197,0.14)' }),
+            line('P10', at(row?.low80Pct), '#4fd1c5'),
+            line('P5', at(row?.low90Pct), 'rgba(79,209,197,0.5)'),
+            line('Last close', days.map(() => price), '#f0c040', { borderDash: [5, 4] }),
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 700 },
+          interaction: { mode: 'index' as const, intersect: false },
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { color: 'rgba(255,255,255,0.04)' } },
+            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { callback: (v: string | number) => formatNumber(Number(v)) } },
+          },
+        },
+      }
+    },
+    [row],
   )
-  const maxMove = Math.max(...topMoves.map((row) => row.forecast?.expectedVolatilityPct ?? 0), 0.0001)
+
+  const loading = intel.forecasts.loading || data.history.loading
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="mb-6">
-        <div className="text-sm font-medium uppercase text-cyan-300">Analytics</div>
-        <h1 className="mt-1 text-2xl font-semibold text-white">Market Analytics</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-          Where volatility is concentrated across sectors and stocks, and how well the forecasts have held up so far.
-        </p>
+    <>
+      <PageHeader
+        title="AI Intelligence Cockpit"
+        subtitle="Engine-by-engine view for one stock. Engines marked Sample have no backend source yet."
+        actions={<GlobalSearch onSelect={(stock) => setFocusSymbol(stock.symbol)} placeholder="Pick a stock..." />}
+      />
+
+      {loading ? (
+        <div className="card">
+          <CardTitle icon="fa-link">Secure Intelligence Link</CardTitle>
+          <div className="nx-bar nx-bar--lg"><div className="nx-bar-fill nx-bar-fill--teal nx-bar-fill--pulse" style={{ width: '60%' }} /></div>
+          <Loading>Connecting intelligence engines for {focusSymbol}...</Loading>
+        </div>
+      ) : null}
+
+      <div className="card">
+        <div className="cockpit-head">
+          <div>
+            <div className="cockpit-symbol">{focusSymbol}</div>
+            <div className="muted">{entry?.name ?? 'Company name unavailable'}{entry?.sector ? ` · ${entry.sector}` : ''}</div>
+          </div>
+          <div className="cockpit-metrics">
+            <div><span className="stat-label">Volatility percentile</span><strong className="stat-value">{row ? `${Math.round(row.percentile)}th` : '--'}</strong></div>
+            <div><span className="stat-label">Regime</span><RegimeBadge regime={row?.regime} /></div>
+            <div><span className="stat-label">Forecast confidence</span><strong className="stat-value">n/a</strong></div>
+          </div>
+          <button className="btn" onClick={() => openAnalysis(focusSymbol)} type="button">Full stock analysis</button>
+        </div>
       </div>
 
-      <div className="mb-5 grid gap-3 md:grid-cols-4">
-        <MetricCard metric={{ label: 'Stocks forecast', value: formatNumber(rows.length), detail: 'Out of the tracked universe' }} />
-        <MetricCard metric={{ label: 'Low risk', value: formatNumber(risk.Low), detail: 'Lowest third by forecast volatility' }} />
-        <MetricCard metric={{ label: 'Moderate risk', value: formatNumber(risk.Moderate) }} />
-        <MetricCard metric={{ label: 'Elevated risk', value: formatNumber(risk.Elevated), detail: 'Highest third by forecast volatility', tone: 'warning' }} />
+      <div className="card">
+        <CardTitle icon="fa-atom" tag={<span className="muted">{liveCount} live · {engines.length - liveCount} sample</span>}>NEXUS Neural Layers · 28 Engines</CardTitle>
+        <div className="engine-grid">
+          {engines.map((engine) => (
+            <div className={cx('engine', `engine--${STATUS_TONE[engine.status]}`)} key={engine.name}>
+              <span className="engine-name">{engine.name}</span>
+              <strong className="engine-value">{engine.value}</strong>
+              <span className="engine-foot">
+                <span className="engine-status">{engine.status}</span>
+                {engine.live ? <span className="live-dot" title="Computed from live data" /> : <SampleTag />}
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader action={<DataStatus detail={ESTIMATE_DETAIL} status={status} />} eyebrow="Sectors" title="Volatility by sector" />
-          {sectors.length ? (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <caption className="sr-only">Sector summary of forecast 5-day volatility</caption>
-                <thead className="text-xs uppercase text-slate-400">
-                  <tr>
-                    <th className="px-3 py-2">Sector</th>
-                    <th className="px-3 py-2 text-right">Stocks</th>
-                    <th className="px-3 py-2 text-right">Avg expected move</th>
-                    <th className="px-3 py-2 text-right">Elevated risk</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/10">
-                  {sectors.map((sector) => (
-                    <tr key={sector.sector}>
-                      <td className="px-3 py-2 text-white">{sector.sector}</td>
-                      <td className="px-3 py-2 text-right text-slate-300">{sector.stocks}</td>
-                      <td className="px-3 py-2 text-right text-slate-300">
-                        {sector.avgMove === undefined ? '--' : `±${formatNumber(sector.avgMove)}%`}
-                      </td>
-                      <td className="px-3 py-2 text-right text-slate-300">
-                        {sector.forecasted ? `${sector.elevated} of ${sector.forecasted}` : '--'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="mt-4">
-              <StatePanel
-                description={universe.error ?? predictions.data?.data.reason ?? (universe.loading || predictions.loading ? 'Loading.' : 'Sector data needs the stock list and published forecasts.')}
-                title="No sector data"
-              />
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader action={<DataStatus detail={ESTIMATE_DETAIL} status={status} />} eyebrow="Ranking" title="Largest expected moves" />
-          {topMoves.length ? (
-            <ol className="bar-list">
-              {topMoves.map((row) => (
-                <li key={row.symbol}>
-                  <span>{row.symbol}</span>
-                  <div aria-hidden="true" className="bar-track">
-                    <i style={{ width: `${((row.forecast?.expectedVolatilityPct ?? 0) / maxMove) * 100}%` }} />
-                  </div>
-                  <b>±{formatNumber(row.forecast?.expectedVolatilityPct)}%</b>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <div className="mt-4">
-              <StatePanel description="No forecasts are published yet." title="No ranking" />
-            </div>
-          )}
-        </section>
+      <div className="two-col two-col--wide-left">
+        <div className="card">
+          <CardTitle icon="fa-chart-area" tag={row ? <span className="meta-badge">Estimated</span> : <SampleTag />}>Predictive Probability Cone</CardTitle>
+          {row ? (
+            <>
+              <div className="chart-container" style={{ height: 260 }}><ChartCanvas build={coneBuild} label={`${focusSymbol} probability cone`} /></div>
+              <p className="panel-note">Bands widen with the square root of time from the stored 5-day ranges: P5-P95 is the 90% range, P10-P90 the 80% range. They show size of move, not direction.</p>
+            </>
+          ) : <Loading>No stored forecast for {focusSymbol} yet.</Loading>}
+        </div>
+        <div className="card">
+          <CardTitle icon="fa-brain">AI Reasoning &amp; Strategy</CardTitle>
+          <div className="verdict"><span className="stat-label">Strategic verdict</span><strong className="verdict-value">NEUTRAL</strong></div>
+          {row ? (
+            <ul className="reason-list">
+              <li>5-day expected move is {row.expVol.toFixed(2)}% ({row.annVol.toFixed(1)}% annualised).</li>
+              <li>80% range {formatRangePct(row.low80Pct, row.high80Pct)}, or {formatRangePrice(row.low80Price, row.high80Price)}.</li>
+              <li>Volatility sits at the {Math.round(row.percentile)}th percentile of the universe ({row.regime.toLowerCase()} regime).</li>
+              {row.degraded ? <li>The ensemble fell back to a simpler model for this forecast.</li> : null}
+              <li>The verdict stays NEUTRAL because the models estimate range, not direction.</li>
+            </ul>
+          ) : <Loading>Reasoning appears once a forecast is stored for this stock.</Loading>}
+          <Bar tone={row?.regime === 'Elevated' ? 'red' : row?.regime === 'Moderate' ? 'orange' : 'green'} value={row?.percentile ?? 0} />
+        </div>
       </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader
-            action={<DataStatus detail="Measured on past forecasts whose 5-day outcome is known." status={boardStatus} />}
-            eyebrow="Accuracy"
-            title="Range calibration"
-          />
-          {board?.coverage ? (
-            <div className="mt-4 space-y-4">
-              {([
-                ['80% range', board.coverage.nominal_80, board.coverage.observed_80],
-                ['90% range', board.coverage.nominal_90, board.coverage.observed_90],
-              ] as const).map(([label, nominal, observed]) => (
-                <div key={label}>
-                  <div className="flex justify-between text-sm text-slate-300">
-                    <span>{label} should hold {formatRate(nominal)}</span>
-                    <b>{formatRate(observed)} held</b>
-                  </div>
-                  <div aria-hidden="true" className="calibration-track">
-                    <i style={{ width: `${observed * 100}%` }} />
-                    <em style={{ left: `${nominal * 100}%` }} />
-                  </div>
-                </div>
-              ))}
-              <p className="panel-note">{board.scored_forecasts} forecasts scored. {board.note}</p>
-            </div>
-          ) : (
-            <div className="mt-4">
-              <StatePanel
-                description={
-                  board?.reason ??
-                  `Only ${board?.scored_forecasts ?? 0} of ${board?.min_for_verdict ?? 60} forecasts have been scored. Coverage is shown once there are enough to mean something.`
-                }
-                title="Not enough outcomes yet"
-              />
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Gaps" title="Not available yet" />
-          <ul className="gap-list">
-            {UNSUPPORTED.map(([name, reason]) => (
-              <li key={name}>
-                <div>
-                  <strong>{name}</strong>
-                  <span>{reason}</span>
-                </div>
-                <DataStatus status="unavailable" />
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
-    </div>
+    </>
   )
 }

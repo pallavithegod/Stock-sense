@@ -1,34 +1,43 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { searchStocks } from '../api/stocks'
-import { useQuery } from '../query/useQuery'
+import { loadStockDirectory, searchDirectory } from '../data/stockDirectory'
+import type { DirectoryRow } from '../data/stockDirectory'
+import { useForecastsQuery } from '../query/sharedQueries'
 import { stockDisplayName, stockDisplaySymbol } from '../utils/stockAdapter'
 import type { StockSearchResult } from '../types/stock'
 
-const MIN_QUERY_LENGTH = 2
-const DEBOUNCE_MS = 250
+const MIN_QUERY_LENGTH = 1
 const MAX_RESULTS = 8
 
 type GlobalSearchProps = {
   onSelect: (stock: StockSearchResult) => void
+  placeholder?: string
+  className?: string
 }
 
-/** Header stock search: a keyboard-operable combobox backed by `/api/v1/search`. */
-export function GlobalSearch({ onSelect }: GlobalSearchProps) {
+/** Stock search combobox backed by `/api/v1/search`. Used in the top bar and wherever a symbol is picked. */
+export function GlobalSearch({ onSelect, placeholder = 'Search any NSE stock', className }: GlobalSearchProps) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const [text, setText] = useState('')
-  const [debounced, setDebounced] = useState('')
+  const [directory, setDirectory] = useState<DirectoryRow[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const forecasts = useForecastsQuery()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(text.trim()), DEBOUNCE_MS)
-    return () => window.clearTimeout(timer)
-  }, [text])
+    let active = true
+    loadStockDirectory()
+      .then((rows) => active && setDirectory(rows))
+      .catch(() => active && setFailed(true))
+    return () => {
+      active = false
+    }
+  }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) return undefined
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
@@ -36,21 +45,14 @@ export function GlobalSearch({ onSelect }: GlobalSearchProps) {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [open])
 
-  const enabled = debounced.length >= MIN_QUERY_LENGTH
-  const load = useCallback(
-    async (signal: AbortSignal) => ({ query: debounced, results: await searchStocks(debounced, MAX_RESULTS, { signal }) }),
-    [debounced],
-  )
-  const search = useQuery({ enabled, key: ['global-search', debounced], queryFn: load, retry: 0, staleMs: 30_000 })
-  const results = enabled && search.data?.query === debounced ? search.data.results : []
-  const pending = enabled && !search.error && search.data?.query !== debounced
+  const preferred = useMemo(() => new Set((forecasts.data?.data.forecasts ?? []).map((item) => item.symbol)), [forecasts.data])
+  const results = useMemo(() => (directory ? searchDirectory(directory, text, MAX_RESULTS, preferred) : []), [directory, text, preferred])
   const showPanel = open && text.trim().length >= MIN_QUERY_LENGTH
 
   function choose(stock: StockSearchResult) {
     onSelect(stock)
     setOpen(false)
     setText('')
-    setDebounced('')
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -73,11 +75,10 @@ export function GlobalSearch({ onSelect }: GlobalSearchProps) {
   }
 
   const activeId = showPanel && results.length ? `${listId}-${Math.min(active, results.length - 1)}` : undefined
-
   return (
-    <div className="global-search" ref={rootRef}>
-      <label className="stocksense-search">
-        <span aria-hidden="true">⌕</span>
+    <div className={`global-search ${className ?? ''}`} ref={rootRef}>
+      <label className="tb-search">
+        <i aria-hidden="true" className="fa-solid fa-magnifying-glass" style={{ fontSize: 12 }} />
         <span className="sr-only">Quick stock search</span>
         <input
           aria-activedescendant={activeId}
@@ -92,14 +93,14 @@ export function GlobalSearch({ onSelect }: GlobalSearchProps) {
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={onKeyDown}
-          placeholder="Search NSE stocks"
+          placeholder={placeholder}
           role="combobox"
           type="search"
           value={text}
         />
       </label>
       {showPanel ? (
-        <ul className="global-search-list" id={listId} role="listbox" aria-label="Stock search results">
+        <ul aria-label="Stock search results" className="global-search-list" id={listId} role="listbox">
           {results.map((stock, index) => (
             <li
               aria-selected={index === active}
@@ -116,7 +117,7 @@ export function GlobalSearch({ onSelect }: GlobalSearchProps) {
           ))}
           {!results.length ? (
             <li aria-disabled="true" className="global-search-note" role="option">
-              {search.error ? 'Search is unavailable right now.' : pending ? 'Searching…' : 'No matching stocks.'}
+              {failed ? 'Could not load the stock list. Reload the page.' : !directory ? 'Loading stock list...' : 'No matching NSE stocks.'}
             </li>
           ) : null}
         </ul>

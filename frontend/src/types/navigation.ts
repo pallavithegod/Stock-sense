@@ -1,6 +1,5 @@
 export type AppPage =
   | 'dashboard'
-  | 'stocks'
   | 'analytics'
   | 'portfolio'
   | 'predictions'

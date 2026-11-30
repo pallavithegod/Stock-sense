@@ -1,297 +1,239 @@
 import { useCallback, useMemo, useState } from 'react'
-import { getSymbolForecast } from '../api/forecasts'
-import { DataStatus } from '../components/DataStatus'
-import { IconButton } from '../components/IconButton'
-import { SectionHeader } from '../components/SectionHeader'
-import { StatePanel } from '../components/StatePanel'
-import { useQuery } from '../query/useQuery'
-import { usePredictionsQuery, useScorecardQuery } from '../query/sharedQueries'
-import { statusFromProvenance } from '../utils/dataStatus'
-import { normalizePredictionRow } from '../utils/predictionAdapter'
-import { cx, formatNumber, formatPercent, formatRate } from '../utils/format'
-import { formatRangePct, formatRangePrice, riskLevelOf } from '../utils/rangeFormat'
-import type { StockSearchResult } from '../types/stock'
-import type { DataStatus as DataStatusValue } from '../types/provenance'
+import { ChartCanvas } from '../components/ChartCanvas'
+import { GlobalSearch } from '../components/GlobalSearch'
+import { Bar, CardTitle, PageHeader, RegimeBadge, SampleTag, Stat } from '../components/ui'
+import { REGIMES, dominantRegime, median, regimeMix, sectorVolatility } from '../data/intel'
+import type { IntelRow, Regime } from '../data/intel'
+import { SAMPLE_HIT_RATE_BY_HORIZON } from '../data/samples'
+import { useIntel } from '../data/useIntel'
+import { useSelection } from '../state/SelectionContext'
+import { cx, formatNumber, formatRate } from '../utils/format'
+import { marketSession } from '../utils/marketClock'
+import { formatRangePct } from '../utils/rangeFormat'
+import { sentimentOf } from '../utils/news'
 
-type PredictionsPageProps = {
-  onSelectStock?: (stock: StockSearchResult) => void
+type SortKey = 'symbol' | 'price' | 'expVol' | 'range' | 'percentile'
+const PAGE_SIZE = 20
+
+function heat(value: number) {
+  return <Bar tone={value > 70 ? 'red' : value > 40 ? 'orange' : 'green'} value={value} />
 }
 
-function signalClass(signal: string) {
-  const normalized = signal.toUpperCase()
-  if (normalized.includes('BUY')) return 'bg-emerald-400/10 text-emerald-200'
-  if (normalized.includes('SELL')) return 'bg-rose-400/10 text-rose-200'
-  return 'bg-cyan-300/10 text-cyan-200'
-}
+export function PredictionsPage() {
+  const intel = useIntel()
+  const { openAnalysis, watchlist, toggleWatch } = useSelection()
+  const { rows } = intel
+  const [sector, setSector] = useState('')
+  const [regime, setRegime] = useState<'' | Regime>('')
+  const [text, setText] = useState('')
+  const [onlyWatch, setOnlyWatch] = useState(false)
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'percentile', dir: -1 })
+  const [page, setPage] = useState(0)
 
-function riskClass(risk?: string) {
-  const level = riskLevelOf(risk)
-  if (level === 'Elevated') return 'risk-pill risk-elevated'
-  if (level === 'Moderate') return 'risk-pill risk-moderate'
-  if (level === 'Low') return 'risk-pill risk-low'
-  return 'risk-pill'
-}
+  const mix = useMemo(() => regimeMix(rows), [rows])
+  const dominant = dominantRegime(rows)
+  const medianVol = median(rows.map((row) => row.expVol))
+  const medianAnn = median(rows.map((row) => row.annVol))
+  const medianSamples = median(rows.map((row) => row.samples ?? NaN))
+  const sectors = useMemo(() => sectorVolatility(rows), [rows])
+  const session = marketSession()
+  const scoreboard = intel.scorecard.data?.data
+  const articles = intel.news.data?.data.articles ?? []
+  const rated = articles.map(sentimentOf).filter((item) => item !== 'unrated')
+  const posShare = rated.length ? Math.round((rated.filter((item) => item === 'positive').length / rated.length) * 100) : undefined
+  const avgMove = intel.indices.reduce((sum, slot) => sum + Math.abs(slot.pct), 0) / Math.max(1, intel.indices.length)
+  const moveClass = avgMove < 0.4 ? 'Calm' : avgMove < 0.9 ? 'Normal' : 'High'
+  const posture = mix.Elevated > 30 ? 'REDUCE' : mix.Elevated < 10 ? 'GO' : 'BALANCED'
+  const stance = mix.Elevated > 30 ? 'Defensive' : mix.Elevated < 10 ? 'Pro-Growth' : 'Balanced'
+  const radar = useMemo(() => [...rows].sort((a, b) => b.percentile - a.percentile).slice(0, 10), [rows])
+  const sectorOptions = useMemo(() => [...new Set(rows.map((row) => row.sector).filter((item): item is string => Boolean(item)))].sort(), [rows])
 
-export function PredictionsPage({ onSelectStock }: PredictionsPageProps) {
-  const predictions = usePredictionsQuery()
-  const scorecard = useScorecardQuery()
-  const [historySymbol, setHistorySymbol] = useState('')
+  const filtered = useMemo(() => {
+    const needle = text.trim().toLowerCase()
+    const list = rows.filter(
+      (row) =>
+        (!sector || row.sector === sector) &&
+        (!regime || row.regime === regime) &&
+        (!onlyWatch || watchlist.includes(row.symbol)) &&
+        (!needle || row.symbol.toLowerCase().includes(needle) || (row.name ?? '').toLowerCase().includes(needle)),
+    )
+    const value = (row: IntelRow) =>
+      sort.key === 'symbol' ? row.symbol : sort.key === 'price' ? row.price : sort.key === 'expVol' ? row.expVol : sort.key === 'range' ? (row.high80Pct ?? 0) - (row.low80Pct ?? 0) : row.percentile
+    return list.sort((a, b) => {
+      const av = value(a)
+      const bv = value(b)
+      return (typeof av === 'string' ? av.localeCompare(String(bv)) : Number(av) - Number(bv)) * sort.dir
+    })
+  }, [onlyWatch, regime, rows, sector, sort, text, watchlist])
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const safePage = Math.min(page, pages - 1)
+  const visible = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
 
-  const rows = useMemo(() => (predictions.data?.data.rows ?? []).map(normalizePredictionRow), [predictions.data])
-  const hasLegacyColumns = rows.some((row) => row.target !== undefined || row.confidence !== undefined)
-  const rangeRows = rows.filter((row) => row.forecast)
-  const sourceLabel = rows.find((row) => row.sourceType)?.sourceType ?? (predictions.error ? 'unavailable' : 'none')
-  const status: DataStatusValue = rows.length ? statusFromProvenance(predictions.data?.meta?.provenance) : 'unavailable'
-  const asOf = predictions.data?.data.asOfDate ?? rows.find((row) => row.asOf)?.asOf
+  function sortBy(key: SortKey) {
+    setSort((current) => ({ key, dir: current.key === key ? (current.dir === 1 ? -1 : 1) : key === 'symbol' ? 1 : -1 }))
+    setPage(0)
+  }
+  const th = (key: SortKey, label: string) => (
+    <th aria-sort={sort.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button className="th-btn" onClick={() => sortBy(key)} type="button">{label}{sort.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button>
+    </th>
+  )
 
-  const chosenSymbol = historySymbol || rows[0]?.symbol || ''
-  const loadHistory = useCallback((signal: AbortSignal) => getSymbolForecast(chosenSymbol, { signal }), [chosenSymbol])
-  const history = useQuery({
-    enabled: Boolean(chosenSymbol),
-    key: ['forecasts', 'symbol', chosenSymbol],
-    queryFn: loadHistory,
-    retry: 1,
-    staleMs: 60_000,
-  })
-  const historyRows = history.data?.data.history ?? []
-  const board = scorecard.data?.data
-  const boardStatus: DataStatusValue = scorecard.data ? statusFromProvenance(scorecard.data.meta?.provenance) : 'unavailable'
+  const accuracyBuild = useCallback(
+    () => ({
+      type: 'bar' as const,
+      data: {
+        labels: SAMPLE_HIT_RATE_BY_HORIZON.labels,
+        datasets: [
+          { type: 'line' as const, label: 'Range hit rate (%)', data: SAMPLE_HIT_RATE_BY_HORIZON.hitRate, borderColor: '#4fd1c5', backgroundColor: '#4fd1c5', yAxisID: 'y', tension: 0.35, borderWidth: 2.2, pointRadius: 4 },
+          { label: 'Forecast count', data: SAMPLE_HIT_RATE_BY_HORIZON.count, backgroundColor: 'rgba(167,139,250,0.35)', yAxisID: 'y1', borderRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: true, position: 'top' as const, align: 'end' as const, labels: { boxWidth: 12, boxHeight: 5 } } },
+        scales: {
+          x: { grid: { color: 'rgba(255,255,255,0.04)' } },
+          y: { min: 60, max: 100, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { callback: (v: string | number) => `${v}%` } },
+          y1: { position: 'right' as const, grid: { display: false } },
+        },
+      },
+    }),
+    [],
+  )
+
+  const worldState = [
+    { title: 'Market Session', value: session.status, sub: `${session.session} · next open ${session.nextOpen}`, heat: session.open ? 80 : 25, sample: false },
+    { title: 'AI Regime', value: dominant ?? '--', sub: `${rows.length} forecasts · 3-model ensemble`, heat: mix.Elevated + mix.Moderate / 2, sample: false },
+    { title: 'Macro Pulse', value: moveClass, sub: `Avg index move ${avgMove.toFixed(2)}%`, heat: Math.min(100, avgMove * 80), sample: intel.liveIndexCount === 0 },
+    { title: 'Sentiment', value: posShare === undefined ? 'Unrated' : posShare >= 55 ? 'Positive' : posShare <= 45 ? 'Negative' : 'Neutral', sub: posShare === undefined ? 'Feed has no sentiment scores' : `${posShare}% positive headlines`, heat: posShare ?? 50, sample: false },
+    { title: 'Risk Climate', value: mix.Elevated > 30 ? 'Fragile' : mix.Elevated > 15 ? 'Watch' : 'Stable', sub: `${mix.Elevated}% of names elevated`, heat: mix.Elevated * 2, sample: false },
+    { title: 'Allocation Stance', value: stance, sub: 'From the elevated-volatility share', heat: mix.Elevated * 2, sample: false },
+    { title: 'Geo-Macro Pressure', value: 'Contained', sub: '34% pressure', heat: 34, sample: true },
+    { title: 'Sector Pulse', value: sectors[0]?.sector ?? '--', sub: sectors[0] ? `Most volatile · ${sectors[0].avgVol.toFixed(2)}% avg` : 'Waiting for sectors', heat: sectors[0] ? Math.min(100, sectors[0].avgVol * 30) : 0, sample: false },
+  ]
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="text-sm font-medium uppercase text-cyan-300">Forecasts</div>
-          <h1 className="mt-1 text-2xl font-semibold text-white">Prediction Console</h1>
-        </div>
-        <IconButton disabled={predictions.refreshing} label="Refresh predictions" onClick={predictions.refetch} tone="primary">
-          {predictions.refreshing ? 'Syncing' : 'Refresh'}
-        </IconButton>
+    <>
+      <PageHeader title="Multi-Timeframe Predictions" subtitle={`Stored ${intel.horizon}-day volatility ranges for ${rows.length || 'the tracked'} NSE stocks. They estimate the size of a move, not its direction.`} />
+
+      <div className="metric-trio">
+        <div className="card"><Stat label="Global Accuracy" sub={`80% range hit rate · ${scoreboard?.scored_forecasts ?? 0} scored`} value={scoreboard?.coverage ? formatRate(scoreboard.coverage.observed_80) : 'Pending'} /></div>
+        <div className="card"><Stat label="Active Ensembles" sub="EWMA + HAR + GARCH, equal weight" value={rows.length ? '3 models' : '--'} /></div>
+        <div className="card"><Stat label="Market Regime" sub={`Median move ${medianVol?.toFixed(2) ?? '--'}% · strategy range-only`} value={dominant ?? '--'} /></div>
       </div>
 
-      <p className="honesty-note">
-        StockSense forecasts how far a stock may move over the next 5 trading days, with a calibrated range. It does not
-        call direction: walk-forward tests found no reliable edge, so signals stay NEUTRAL and there are no price
-        targets or confidence scores. Forecasts are informational, not investment advice.
-      </p>
-
-      <div className="mb-5 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="text-xs uppercase text-slate-500">Stocks covered</div>
-          <div className="mt-2 text-2xl font-semibold text-white">{formatNumber(rows.length)}</div>
-        </div>
-        <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="text-xs uppercase text-slate-500">Forecast date</div>
-          <div className="mt-2 flex items-center gap-3 text-2xl font-semibold text-white">
-            {asOf ?? '--'} <DataStatus status={status} detail="Volatility estimated by a model (EWMA, HAR-RV and GARCH ensemble) from stored daily prices. Ranges are calibrated on recent outcomes." />
-          </div>
-        </div>
-        <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="text-xs uppercase text-slate-500">Source</div>
-          <div className="mt-2 text-2xl font-semibold text-white">{sourceLabel.replaceAll('_', ' ')}</div>
-        </div>
-      </div>
-
-      <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-        <SectionHeader action={<DataStatus status={status} />} eyebrow="Table" title="Volatility range forecasts" />
-        {predictions.loading ? (
-          <div className="mt-5">
-            <StatePanel description="Loading forecasts." title="Syncing" />
-          </div>
-        ) : rows.length ? (
-          <div className="mt-5 overflow-x-auto rounded-lg border border-white/10">
-            <table className="w-full min-w-[980px] text-left text-sm">
-              <caption className="sr-only">
-                Forecast rows with signal, risk, last close, expected 5-day move, 80 percent and 90 percent ranges, and source
-              </caption>
-              <thead className="bg-white/[0.04] text-xs uppercase text-slate-400">
-                <tr>
-                  <th className="px-3 py-3">Symbol</th>
-                  <th className="px-3 py-3">Signal</th>
-                  <th className="px-3 py-3">Risk</th>
-                  <th className="px-3 py-3 text-right">Last close</th>
-                  <th className="px-3 py-3 text-right">Expected move</th>
-                  <th className="px-3 py-3 text-right">80% range</th>
-                  <th className="px-3 py-3 text-right">80% range (price)</th>
-                  <th className="px-3 py-3 text-right">90% range (price)</th>
-                  {hasLegacyColumns ? <th className="px-3 py-3 text-right">Target</th> : null}
-                  {hasLegacyColumns ? <th className="px-3 py-3 text-right">Confidence</th> : null}
-                  <th className="px-3 py-3">Source</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/10">
-                {rows.map((row) => (
-                  <tr key={row.fingerprint ?? `${row.symbol}-${row.signal}-${row.target ?? ''}`}>
-                    <td className="px-3 py-3 font-medium text-white">
-                      {onSelectStock ? (
-                        <button className="link-button" onClick={() => onSelectStock({ symbol: row.symbol })} type="button">
-                          {row.symbol}
-                        </button>
-                      ) : (
-                        row.symbol
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className={cx('rounded px-2 py-1 text-xs', signalClass(row.signal))}>{row.signal}</span>
-                    </td>
-                    <td className="px-3 py-3">
-                      <span className={riskClass(row.risk)}>{row.risk ?? '--'}</span>
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-300">{formatNumber(row.price)}</td>
-                    <td className="px-3 py-3 text-right text-slate-300">
-                      {row.forecast ? `±${formatNumber(row.forecast.expectedVolatilityPct)}%` : formatPercent(row.expectedReturn)}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-300">
-                      {formatRangePct(row.forecast?.lowPct, row.forecast?.highPct)}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-300">
-                      {formatRangePrice(row.forecast?.lowPrice, row.forecast?.highPrice)}
-                    </td>
-                    <td className="px-3 py-3 text-right text-slate-300">
-                      {formatRangePrice(row.forecast?.low90Price, row.forecast?.high90Price)}
-                    </td>
-                    {hasLegacyColumns ? <td className="px-3 py-3 text-right text-slate-300">{formatNumber(row.target)}</td> : null}
-                    {hasLegacyColumns ? <td className="px-3 py-3 text-right text-slate-300">{formatNumber(row.confidence)}</td> : null}
-                    <td className="px-3 py-3 text-xs text-slate-400">
-                      <div>{(row.sourceType ?? 'unavailable').replaceAll('_', ' ')}</div>
-                      {row.provider ? <div className="text-slate-500">{row.provider}</div> : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="mt-5">
-            <StatePanel
-              description={
-                predictions.error ?? predictions.data?.data.reason ?? 'No forecasts are available yet. They are published once a day after market close.'
-              }
-              title="No forecasts"
-            />
-          </div>
-        )}
-        {rangeRows.length ? (
-          <p className="panel-note">
-            Expected move is the forecast volatility over 5 trading days. The 80% range is where the 5-day return should
-            land 8 times in 10 if the model is calibrated; the scorecard below checks that against outcomes.
-          </p>
-        ) : null}
-      </section>
-
-      <div className="mt-5 grid gap-4 lg:grid-cols-2">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader
-            action={<DataStatus detail="Measured on past forecasts whose 5-day outcome is now known." status={boardStatus} />}
-            eyebrow="Accuracy"
-            title="Live scorecard"
-          />
-          {board?.coverage ? (
-            <dl className="scorecard-grid">
-              <div>
-                <dt>80% range hit rate</dt>
-                <dd>{formatRate(board.coverage.observed_80)}</dd>
-                <small>target 80%</small>
-              </div>
-              <div>
-                <dt>90% range hit rate</dt>
-                <dd>{formatRate(board.coverage.observed_90)}</dd>
-                <small>target 90%</small>
-              </div>
-              <div>
-                <dt>Loss vs EWMA baseline</dt>
-                <dd>{board.qlike?.improvement_vs_ewma_pct == null ? '--' : formatPercent(board.qlike.improvement_vs_ewma_pct)}</dd>
-                <small>QLIKE, lower loss is better</small>
-              </div>
-              <div>
-                <dt>Scored forecasts</dt>
-                <dd>{board.scored_forecasts}</dd>
-                <small>{board.first_as_of_date} to {board.last_as_of_date}</small>
-              </div>
-            </dl>
-          ) : (
-            <StatePanel
-              description={
-                scorecard.loading
-                  ? 'Loading scorecard.'
-                  : board?.reason ??
-                    `Not enough scored forecasts yet (${board?.scored_forecasts ?? 0} of ${board?.min_for_verdict ?? 60}). Each forecast is scored once its 5 trading days have passed.`
-              }
-              title="Scorecard not ready"
-            />
-          )}
-          {board?.note ? <p className="panel-note">{board.note}</p> : null}
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Forecast vs reality" title="Past forecasts and outcomes" />
-          {chosenSymbol ? (
-            <>
-              <label className="mt-3 block text-sm text-slate-400" htmlFor="history-symbol">
-                Stock
-              </label>
-              <select
-                className="mt-1 h-10 w-full rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white"
-                id="history-symbol"
-                onChange={(event) => setHistorySymbol(event.target.value)}
-                value={chosenSymbol}
-              >
-                {rows.map((row) => (
-                  <option key={row.symbol} value={row.symbol}>
-                    {row.symbol}
-                  </option>
-                ))}
-              </select>
-              {history.loading ? (
-                <div className="mt-4">
-                  <StatePanel description="Loading history." title="Syncing" />
-                </div>
-              ) : historyRows.length ? (
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full text-left text-sm">
-                    <caption className="sr-only">Past forecasts for {chosenSymbol} with realised outcomes</caption>
-                    <thead className="text-xs uppercase text-slate-400">
-                      <tr>
-                        <th className="px-2 py-2">Forecast date</th>
-                        <th className="px-2 py-2 text-right">80% range</th>
-                        <th className="px-2 py-2 text-right">Actual</th>
-                        <th className="px-2 py-2">Result</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/10">
-                      {historyRows.slice(0, 10).map((item) => (
-                        <tr key={item.as_of_date}>
-                          <td className="px-2 py-2 text-slate-300">{item.as_of_date}</td>
-                          <td className="px-2 py-2 text-right text-slate-300">
-                            {formatRangePct(item.ranges['80'].low_pct ?? undefined, item.ranges['80'].high_pct ?? undefined)}
-                          </td>
-                          <td className="px-2 py-2 text-right text-slate-300">
-                            {item.outcome ? formatPercent(item.outcome.realized_return_pct) : '--'}
-                          </td>
-                          <td className="px-2 py-2 text-slate-300">
-                            {item.outcome ? (item.outcome.inside_80 ? 'Inside range' : 'Outside range') : 'Pending'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="mt-4">
-                  <StatePanel
-                    description={history.error ?? history.data?.data.reason ?? 'No past forecasts for this stock yet.'}
-                    title="No history"
-                  />
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="mt-4">
-              <StatePanel description="History appears once forecasts are published." title="No history" />
+      <div className="card">
+        <CardTitle icon="fa-globe">World State Intelligence</CardTitle>
+        <div className="world-grid">
+          {worldState.map((item) => (
+            <div className="world-card" key={item.title}>
+              <span className="stat-label">{item.title} {item.sample ? <SampleTag /> : null}</span>
+              <strong className="stat-value">{item.value}</strong>
+              <em className="stat-sub">{item.sub}</em>
+              {heat(item.heat)}
             </div>
-          )}
-        </section>
+          ))}
+        </div>
       </div>
-    </div>
+
+      <div className="two-col">
+        <div className="card">
+          <CardTitle icon="fa-compass" tag={<SampleTag detail="Conviction bars have no backend source yet. Posture is computed from the live regime mix." />}>Futures Compass</CardTitle>
+          {[['Near-Term Conviction', 72], ['Medium-Term Conviction', 61], ['Structural Conviction', 54]].map(([label, value]) => (
+            <div className="conviction" key={label}><span>{label}</span><Bar tone="teal" value={Number(value)} /><b>{value}%</b></div>
+          ))}
+          <div className="posture"><span className="stat-label">Risk posture</span><strong className={cx('posture-value', `posture-${posture.toLowerCase()}`)}>{posture}</strong></div>
+          <div className="chip-row">
+            <span className="chip">Sentiment {posShare === undefined ? 'n/a' : `${posShare}%`}</span>
+            <span className="chip">Risk {mix.Elevated}%</span>
+            <span className="chip">Entropy 0.42 <SampleTag /></span>
+            <span className="chip">Geo 34% <SampleTag /></span>
+          </div>
+        </div>
+        <div className="card">
+          <CardTitle icon="fa-link" tag={<span className="live-badge">Live feed</span>}>AI Cognitive State</CardTitle>
+          <div className="stat-grid">
+            <Stat label="Regime" value={dominant ?? '--'} />
+            <Stat label="Volatility" value={medianAnn === undefined ? '--' : `${medianAnn.toFixed(1)}%`} />
+            <Stat label="AI Mode" value="Range only" />
+            <Stat label="Calibration" value={medianSamples === undefined ? '--' : `${Math.round(medianSamples)} samples`} />
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <CardTitle icon="fa-crosshairs" tag={<span className="muted">Ranked by volatility percentile</span>}>Opportunity Radar · Watch List</CardTitle>
+        <div className="table-wrap">
+          <table className="data-table data-table--wide">
+            <thead><tr><th>Rank</th><th>Asset</th><th>Move</th><th>Percentile</th><th>Risk</th><th>Action</th></tr></thead>
+            <tbody>
+              {radar.map((row, index) => (
+                <tr className="row-click" key={row.symbol} onClick={() => openAnalysis(row.symbol)}>
+                  <td>{index + 1}</td><td className="sym sym-t">{row.symbol}</td><td>±{row.expVol.toFixed(2)}%</td>
+                  <td><Bar tone="orange" value={row.percentile} /></td><td><RegimeBadge regime={row.regime} /></td><td><span className="sbadge sbadge-h">NEUTRAL</span></td>
+                </tr>
+              ))}
+              {!radar.length ? <tr><td className="table-note" colSpan={6}>Forecasts publish after market close.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="card">
+        <CardTitle icon="fa-chart-column" tag={<SampleTag detail="Needs scored forecast history across horizons. The scorecard has too few scored forecasts so far." />}>AI Model Performance Across Timeframes</CardTitle>
+        <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={accuracyBuild} label="Range hit rate and forecast count by horizon" /></div>
+      </div>
+
+      <div className="card">
+        <div className="toolbar">
+          <CardTitle icon="fa-list-check">Top Predictions</CardTitle>
+          <div className="toolbar-right">
+            <GlobalSearch onSelect={(stock) => { const symbol = stock.symbol.replace(/\.(NS|BO)$/i, ''); if (!watchlist.includes(symbol)) toggleWatch(symbol) }} placeholder="+ Add ticker to watchlist" />
+          </div>
+        </div>
+        {watchlist.length ? (
+          <div className="chip-row">
+            {watchlist.map((symbol) => (
+              <span className="chip chip--removable" key={symbol}>{symbol}<button aria-label={`Remove ${symbol}`} onClick={() => toggleWatch(symbol)} type="button">×</button></span>
+            ))}
+          </div>
+        ) : null}
+        <div className="filters">
+          <label>Search<input onChange={(event) => { setText(event.target.value); setPage(0) }} placeholder="Symbol or name" value={text} /></label>
+          <label>Sector<select onChange={(event) => { setSector(event.target.value); setPage(0) }} value={sector}><option value="">All Sectors</option>{sectorOptions.map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label>Risk regime<select onChange={(event) => { setRegime(event.target.value as '' | Regime); setPage(0) }} value={regime}><option value="">All</option>{REGIMES.map((item) => <option key={item}>{item}</option>)}</select></label>
+          <label className="check"><input checked={onlyWatch} onChange={(event) => { setOnlyWatch(event.target.checked); setPage(0) }} type="checkbox" />Watchlist only</label>
+        </div>
+        <div className="table-wrap">
+          <table className="data-table data-table--wide">
+            <caption className="sr-only">Stored volatility forecasts per stock</caption>
+            <thead><tr>{th('symbol', 'Stock')}{th('price', 'Last Close')}{th('expVol', `${intel.horizon}D Move`)}{th('range', '80% Range')}<th>90% Range</th>{th('percentile', 'Vol Percentile')}<th>Risk</th><th>Signal</th><th>Action</th></tr></thead>
+            <tbody>
+              {visible.map((row) => (
+                <tr className="row-click" key={row.symbol} onClick={() => openAnalysis(row.symbol)}>
+                  <td><span className="sym sym-t">{row.symbol}</span><div className="sub-line">{row.name ?? ''}</div></td>
+                  <td className="price-cell">₹{formatNumber(row.price)}</td>
+                  <td>±{row.expVol.toFixed(2)}%</td>
+                  <td>{formatRangePct(row.low80Pct, row.high80Pct)}<div className="sub-line">₹{formatNumber(row.low80Price)} to ₹{formatNumber(row.high80Price)}</div></td>
+                  <td>{formatRangePct(row.low90Pct, row.high90Pct)}</td>
+                  <td className="pct-cell"><Bar tone="teal" value={row.percentile} /><span className="sub-line">{Math.round(row.percentile)}th</span></td>
+                  <td><RegimeBadge regime={row.regime} /></td>
+                  <td><span className="sbadge sbadge-h">NEUTRAL</span></td>
+                  <td><button className="btn btn--sm" onClick={(event) => { event.stopPropagation(); openAnalysis(row.symbol) }} type="button">Analyze</button></td>
+                </tr>
+              ))}
+              {!visible.length ? <tr><td className="table-note" colSpan={9}>{intel.forecasts.loading ? 'Loading forecasts...' : 'No forecasts match the filters.'}</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+        <div className="pager">
+          <button className="btn btn--sm" disabled={safePage === 0} onClick={() => setPage(safePage - 1)} type="button">Previous</button>
+          <span>Page {safePage + 1} of {pages} · {filtered.length} stocks</span>
+          <button className="btn btn--sm" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)} type="button">Next</button>
+        </div>
+      </div>
+    </>
   )
 }

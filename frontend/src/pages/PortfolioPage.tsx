@@ -1,20 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import {
-  createPortfolioPosition,
-  recordPortfolioSell,
-  simulatePortfolioSell,
-} from '../api/portfolio'
-import { IconButton } from '../components/IconButton'
+import { createPortfolioPosition, recordPortfolioSell, simulatePortfolioSell } from '../api/portfolio'
+import { PageHeader } from '../components/ui'
+import { useIntel } from '../data/useIntel'
 import { invalidateQueries } from '../query/useQuery'
-import {
-  GainsTaxIntelligencePanel,
-  HoldingsTable,
-  LotsTable,
-  PortfolioSummary,
-  PositionFormPanel,
-  SellSimulator,
-} from './portfolio/PortfolioSections'
+import { useSelection } from '../state/SelectionContext'
+import { marketSession } from '../utils/marketClock'
+import { AddPositionCard, AllocationCard, ExecutionCard, HoldingDetail, HoldingsTable, IntelligenceCards, LotsModal, SellModal, SummaryCards } from './portfolio/PortfolioSections'
 import {
   emptyPositionForm,
   emptySellForm,
@@ -26,239 +18,201 @@ import {
   positionValue,
   sellPayloadFromForm,
 } from './portfolio/portfolioView'
-import type {
-  PortfolioPosition,
-} from '../types/portfolio'
-import { usePortfolioQueries } from './portfolio/usePortfolioQueries'
-import { PortfolioTop } from '../legacy/tabs/PortfolioTop'
 import type { FieldErrors, PositionForm, SellForm } from './portfolio/portfolioView'
+import { usePortfolioQueries } from './portfolio/usePortfolioQueries'
+import type { PortfolioPosition } from '../types/portfolio'
 
-function newIdempotencyKey() {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+function newKey() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-type PortfolioPageProps = {
-  /** Render the legacy NEXUS layout on top: its header, cards, ADD controls and table replace the buy form. */
-  legacy?: boolean
+const norm = (symbol: string) => symbol.toUpperCase().replace(/\.(NS|BO)$/, '')
+
+function download(name: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
-export function PortfolioPage({ legacy = false }: PortfolioPageProps = {}) {
-  const [selectedSymbol, setSelectedSymbol] = useState('')
-  const [buyRequestKey, setBuyRequestKey] = useState(newIdempotencyKey)
-  const [sellRequestKey, setSellRequestKey] = useState(newIdempotencyKey)
+export function PortfolioPage() {
+  const intel = useIntel()
+  const { openAnalysis } = useSelection()
+  const [expanded, setExpanded] = useState('')
+  const [modal, setModal] = useState<{ type: 'sell' | 'lots'; symbol: string } | null>(null)
+  const [buyKey, setBuyKey] = useState(newKey)
+  const [sellKey, setSellKey] = useState(newKey)
+  const [lotKey, setLotKey] = useState(newKey)
   const [positionForm, setPositionForm] = useState<PositionForm>(emptyPositionForm)
+  const [lotForm, setLotForm] = useState<PositionForm>(emptyPositionForm)
   const [sellForm, setSellForm] = useState<SellForm>(emptySellForm)
-  const [mutationError, setMutationError] = useState<string | null>(null)
-  const [mutationMessage, setMutationMessage] = useState<string | null>(null)
   const [positionErrors, setPositionErrors] = useState<FieldErrors<keyof PositionForm>>({})
   const [sellErrors, setSellErrors] = useState<FieldErrors<keyof SellForm>>({})
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
   const [sellResult, setSellResult] = useState<Record<string, unknown> | null>(null)
 
-  const { insights, intelligence, lots, portfolio, realized, taxSummary } = usePortfolioQueries(selectedSymbol)
-
-  const positions = portfolio.data?.positions ?? []
+  const queries = usePortfolioQueries(expanded || (modal?.symbol ?? ''))
+  const { portfolio, lots, realized, taxSummary, intelligence } = queries
+  const positions = useMemo(() => portfolio.data?.positions ?? [], [portfolio.data])
   const metrics = portfolio.data?.account_metrics ?? {}
-  const totalValue =
-    firstNumber(metrics, ['total_value', 'portfolio_value', 'current_value']) ??
-    positions.reduce((sum, position) => sum + (positionValue(position) ?? 0), 0)
-  const totalPnl =
-    firstNumber(metrics, ['total_pnl', 'unrealized_pnl', 'pnl']) ??
-    positions.reduce((sum, position) => sum + (positionPnl(position) ?? 0), 0)
-  const totalCost =
-    firstNumber(metrics, ['total_cost', 'invested_value', 'total_invested']) ??
-    positions.reduce(
-      (sum, position) => sum + (positionAverage(position) ?? 0) * (positionQuantity(position) ?? 0),
-      0,
-    )
+  const rowMap = useMemo(() => new Map(intel.rows.map((row) => [row.symbol, row])), [intel.rows])
+  const sectorOf = (symbol: string) => intel.directory.get(norm(symbol))?.sector ?? 'Other'
+
+  const totalValue = firstNumber(metrics, ['total_value', 'portfolio_value', 'current_value']) ?? positions.reduce((sum, p) => sum + (positionValue(p) ?? 0), 0)
+  const totalPnl = firstNumber(metrics, ['total_pnl', 'unrealized_pnl', 'pnl']) ?? positions.reduce((sum, p) => sum + (positionPnl(p) ?? 0), 0)
+  const totalCost = firstNumber(metrics, ['total_cost', 'invested_value', 'total_invested']) ?? positions.reduce((sum, p) => sum + (positionAverage(p) ?? 0) * (positionQuantity(p) ?? 0), 0)
   const pnlPercent = totalCost ? (totalPnl / totalCost) * 100 : undefined
 
-  const metricEntries = Object.entries(metrics)
-    .filter(([, value]) => Number.isFinite(Number(value)))
-    .slice(0, 4)
+  const options = useMemo(() => {
+    const list = (intel.universe.data?.data ?? []).map((stock) => ({ symbol: stock.symbol, name: stock.name, sector: stock.sector }))
+    for (const position of positions) if (!list.some((item) => item.symbol === norm(position.symbol))) list.push({ symbol: norm(position.symbol), name: undefined, sector: 'Other' })
+    return list
+  }, [intel.universe.data, positions])
 
-  async function submitPosition(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  function validate<T extends string>(values: Record<T, number | string>, labels: Record<T, string>) {
+    const errors: FieldErrors<T> = {}
+    for (const key of Object.keys(labels) as T[]) {
+      const value = values[key]
+      if (key === 'symbol' ? !value : !Number.isFinite(Number(value)) || Number(value) <= 0) errors[key] = key === 'symbol' ? 'Choose a stock.' : `${labels[key]} must be greater than zero.`
+    }
+    return errors
+  }
+
+  async function submitBuy(form: PositionForm, key: string, onDone: () => void, setErrors?: (e: FieldErrors<keyof PositionForm>) => void) {
     setSaving(true)
-    setMutationError(null)
-    setMutationMessage(null)
-    setPositionErrors({})
+    setError(null)
+    setMessage(null)
     try {
-      const payload = payloadFromForm(positionForm)
-      const errors: FieldErrors<keyof PositionForm> = {}
-      if (!payload.symbol) errors.symbol = 'Symbol is required.'
-      if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) errors.quantity = 'Quantity must be greater than zero.'
-      if (!Number.isFinite(payload.avg_price) || payload.avg_price <= 0) errors.avgPrice = 'Average price must be greater than zero.'
-      if (Object.keys(errors).length) {
-        setPositionErrors(errors)
-        throw new Error('Enter symbol, quantity, and average price.')
-      }
-      await createPortfolioPosition({ ...payload, idempotency_key: buyRequestKey })
-      setMutationMessage(`BUY recorded for ${payload.symbol}.`)
-      setBuyRequestKey(newIdempotencyKey())
-      setPositionForm(emptyPositionForm)
+      const payload = payloadFromForm(form)
+      const errors = validate({ symbol: payload.symbol, quantity: payload.quantity, avgPrice: payload.avg_price }, { symbol: 'Symbol', quantity: 'Quantity', avgPrice: 'Average price' })
+      setErrors?.(errors)
+      if (Object.keys(errors).length) throw new Error('Choose a stock, then enter quantity and buy price.')
+      await createPortfolioPosition({ ...payload, idempotency_key: key })
+      setMessage(`BUY recorded for ${payload.symbol}.`)
+      onDone()
       invalidateQueries(['portfolio'])
-    } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'Portfolio save failed.')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Portfolio save failed.')
     } finally {
       setSaving(false)
     }
   }
 
-  async function submitSellSimulation(event: FormEvent<HTMLFormElement>) {
+  function onAdd(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitBuy(positionForm, buyKey, () => { setBuyKey(newKey()); setPositionForm(emptyPositionForm) }, setPositionErrors)
+  }
+
+  function onAddLot(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitBuy({ ...lotForm, symbol: modal?.symbol ?? '' }, lotKey, () => { setLotKey(newKey()); setLotForm(emptyPositionForm) })
+  }
+
+  function sellChecked() {
+    const payload = sellPayloadFromForm(sellForm)
+    const errors = validate({ symbol: payload.symbol, quantity: payload.quantity, sellPrice: payload.sell_price }, { symbol: 'Symbol', quantity: 'Quantity', sellPrice: 'Sell price' })
+    setSellErrors(errors)
+    if (Object.keys(errors).length) throw new Error('Choose a holding, then enter quantity and sell price.')
+    return payload
+  }
+
+  async function onSimulate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setSaving(true)
-    setMutationError(null)
-    setSellErrors({})
+    setError(null)
     setSellResult(null)
     try {
-      const payload = sellPayloadFromForm(sellForm)
-      const errors: FieldErrors<keyof SellForm> = {}
-      if (!payload.symbol) errors.symbol = 'Symbol is required.'
-      if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) errors.quantity = 'Quantity must be greater than zero.'
-      if (!Number.isFinite(payload.sell_price) || payload.sell_price <= 0) errors.sellPrice = 'Sell price must be greater than zero.'
-      if (Object.keys(errors).length) {
-        setSellErrors(errors)
-        throw new Error('Enter symbol, sell quantity, and sell price.')
-      }
-      setSellResult(await simulatePortfolioSell(payload))
-    } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'Sell simulation failed.')
+      setSellResult(await simulatePortfolioSell(sellChecked()))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Sell simulation failed.')
     } finally {
       setSaving(false)
     }
   }
 
-  async function submitRecordSale() {
+  async function onRecordSale() {
     setSaving(true)
-    setMutationError(null)
-    setMutationMessage(null)
-    setSellErrors({})
+    setError(null)
+    setMessage(null)
     try {
-      const payload = sellPayloadFromForm(sellForm)
-      const errors: FieldErrors<keyof SellForm> = {}
-      if (!payload.symbol) errors.symbol = 'Symbol is required.'
-      if (!Number.isFinite(payload.quantity) || payload.quantity <= 0) errors.quantity = 'Quantity must be greater than zero.'
-      if (!Number.isFinite(payload.sell_price) || payload.sell_price <= 0) errors.sellPrice = 'Sell price must be greater than zero.'
-      if (Object.keys(errors).length) {
-        setSellErrors(errors)
-        throw new Error('Enter symbol, sell quantity, and sell price.')
-      }
-      await recordPortfolioSell({ ...payload, idempotency_key: sellRequestKey })
-      setMutationMessage(`FIFO SELL recorded for ${payload.symbol}.`)
-      setSellRequestKey(newIdempotencyKey())
+      const payload = sellChecked()
+      await recordPortfolioSell({ ...payload, idempotency_key: sellKey })
+      setMessage(`FIFO SELL recorded for ${payload.symbol}.`)
+      setSellKey(newKey())
       setSellResult(null)
+      setModal(null)
       invalidateQueries(['portfolio'])
-    } catch (error) {
-      setMutationError(error instanceof Error ? error.message : 'Sell could not be recorded.')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Sell could not be recorded.')
     } finally {
       setSaving(false)
     }
   }
 
-  function syncSellPosition(position: PortfolioPosition) {
-    const symbol = String(position.symbol || '').toUpperCase()
-    setSelectedSymbol(symbol)
-    setSellForm((current) => ({
-      ...current,
-      symbol,
-      quantity: current.quantity || String(positionQuantity(position) ?? ''),
-      sellPrice: current.sellPrice || String(position.current_price ?? positionAverage(position) ?? ''),
-    }))
+  function openSell(position: PortfolioPosition) {
+    setSellForm({ ...emptySellForm, symbol: position.symbol, quantity: String(positionQuantity(position) ?? ''), sellPrice: String(position.current_price ?? positionAverage(position) ?? '') })
+    setSellResult(null)
+    setSellErrors({})
+    setModal({ type: 'sell', symbol: position.symbol })
   }
 
-  const header = legacy ? (
-    <PortfolioTop
-      errors={positionErrors}
-      form={positionForm}
-      onChange={setPositionForm}
-      onSubmit={(event) => void submitPosition(event)}
-      positions={positions}
-      saving={saving}
-    />
-  ) : null
+  function exportCsv() {
+    const header = ['Symbol', 'Quantity', 'Average price', 'Current price', 'Current value', 'P&L']
+    const body = positions.map((p) => [p.symbol, positionQuantity(p), positionAverage(p), p.current_price, positionValue(p), positionPnl(p)].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+    download('portfolio.csv', [header.join(','), ...body].join('\n'))
+  }
 
   return (
-    <div className={legacy ? 'tab-content active' : 'mx-auto max-w-7xl'} id={legacy ? 'portfolio' : undefined}>
-      {header}
-      <div className={legacy ? 'nx-current-section mb-6 flex items-end justify-between gap-3' : 'mb-6 flex items-end justify-between gap-3'}>
-        {legacy ? (
-          <h3 style={{ color: 'var(--electric-cyan)', margin: 0 }}>Holdings, Lots &amp; FIFO Sells</h3>
-        ) : (
-          <div>
-            <div className="text-sm font-medium uppercase text-cyan-300">Portfolio</div>
-            <h1 className="mt-1 text-2xl font-semibold text-white">Portfolio Desk</h1>
-          </div>
-        )}
-        <IconButton
-          disabled={portfolio.refreshing}
-          label="Refresh portfolio"
-          onClick={() => invalidateQueries(['portfolio'])}
-          tone="primary"
-        >
-          {portfolio.loading || portfolio.refreshing ? 'Syncing' : 'Refresh'}
-        </IconButton>
+    <>
+      <PageHeader
+        title="Portfolio Management"
+        subtitle="Your holdings, purchase lots and FIFO sells. Only you can see this page."
+        actions={
+          <>
+            <button className="btn btn--sm" onClick={() => invalidateQueries(['portfolio'])} type="button">{portfolio.loading || portfolio.refreshing ? 'Syncing...' : 'Refresh'}</button>
+            <button className="btn btn--sm" disabled={!positions.length} onClick={exportCsv} type="button">Export Excel (CSV)</button>
+            <button className="btn btn--sm" onClick={() => window.print()} type="button">Export PDF (Print)</button>
+          </>
+        }
+      />
+      {error ? <div className="banner-error" role="alert">{error}</div> : null}
+      {message ? <div className="banner-ok" role="status">{message}</div> : null}
+
+      <SummaryCards pnlPercent={pnlPercent} positions={positions} rows={rowMap} totalPnl={totalPnl} totalValue={totalValue} />
+      <AddPositionCard errors={positionErrors} form={positionForm} onChange={setPositionForm} onSubmit={onAdd} options={options} saving={saving} />
+      <div className="two-col">
+        <AllocationCard positions={positions} rows={rowMap} sectorOf={sectorOf} />
+        <ExecutionCard positions={positions} rows={rowMap} session={marketSession().session} />
       </div>
-
-      {mutationError ? (
-        <div className="mb-4 rounded-md border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-200">
-          {mutationError}
-        </div>
-      ) : null}
-      {mutationMessage ? (
-        <div className="mb-4 rounded-md border border-emerald-400/30 bg-emerald-400/10 p-3 text-sm text-emerald-200">
-          {mutationMessage}
-        </div>
-      ) : null}
-
-      <PortfolioSummary
-        pnlPercent={pnlPercent}
+      <IntelligenceCards data={intelligence.data} />
+      <HoldingsTable
+        error={portfolio.error && !portfolio.data ? portfolio.error : null}
+        expanded={expanded}
+        loading={portfolio.loading}
+        onExpand={setExpanded}
+        onLots={(symbol) => setModal({ type: 'lots', symbol })}
+        onSell={openSell}
+        onView={openAnalysis}
         positions={positions}
-        totalPnl={totalPnl}
-        totalValue={totalValue}
-      />
+        rows={rowMap}
+        total={{ invested: totalCost, value: totalValue, pnl: totalPnl, pct: pnlPercent }}
+      >
+        {(symbol) => {
+          const position = positions.find((item) => item.symbol === symbol)
+          if (!position) return null
+          const entry = intel.directory.get(norm(symbol))
+          return <HoldingDetail lots={lots} name={entry?.name} position={position} realized={realized} row={rowMap.get(norm(symbol))} sector={entry?.sector} taxSummary={{ data: taxSummary.data, error: taxSummary.error, loading: taxSummary.loading }} />
+        }}
+      </HoldingsTable>
 
-      <div className={legacy ? 'mt-5 grid gap-4' : 'mt-5 grid gap-4 xl:grid-cols-[1.5fr_0.9fr]'}>
-        <HoldingsTable
-          onSelect={syncSellPosition}
-          portfolio={portfolio}
-          positions={positions}
-          selectedSymbol={selectedSymbol}
-        />
-        {legacy ? null : (
-          <PositionFormPanel
-            errors={positionErrors}
-            form={positionForm}
-            onChange={setPositionForm}
-            onSubmit={(event) => void submitPosition(event)}
-            saving={saving}
-          />
-        )}
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-2">
-        <LotsTable lots={lots} selectedSymbol={selectedSymbol} />
-        <SellSimulator
-          errors={sellErrors}
-          form={sellForm}
-          onRecordSale={() => void submitRecordSale()}
-          onChange={setSellForm}
-          onSubmit={(event) => void submitSellSimulation(event)}
-          result={sellResult}
-          saving={saving}
-        />
-      </div>
-
-      <GainsTaxIntelligencePanel
-        insights={insights}
-        intelligence={intelligence}
-        metricEntries={metricEntries}
-        realized={realized}
-        selectedSymbol={selectedSymbol}
-        taxSummary={taxSummary}
-      />
-    </div>
+      {modal?.type === 'sell' ? (
+        <SellModal errors={sellErrors} form={sellForm} onChange={setSellForm} onClose={() => setModal(null)} onRecord={() => void onRecordSale()} onSimulate={(event) => void onSimulate(event)} result={sellResult} saving={saving} symbols={positions.map((p) => p.symbol)} />
+      ) : null}
+      {modal?.type === 'lots' ? <LotsModal form={lotForm} lots={lots} onChange={setLotForm} onClose={() => setModal(null)} onSubmit={onAddLot} saving={saving} symbol={modal.symbol} /> : null}
+    </>
   )
 }

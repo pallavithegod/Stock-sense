@@ -1,55 +1,63 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
+import { ChartCanvas } from '../components/ChartCanvas'
+import { sparkConfig } from '../data/charts'
+import { GlobalSearch } from '../components/GlobalSearch'
+import { SampleTag } from '../components/ui'
+import { median } from '../data/intel'
+import { SAMPLE_DIVERGENCE_SPARK, SAMPLE_INDEX_SPARK } from '../data/samples'
+import { useIntel } from '../data/useIntel'
+import { useAuth } from '../auth/useAuth'
+import { invalidateQueries } from '../query/useQuery'
 import { appRoutes, labelForPage, pathForPage } from '../router/routes'
 import type { AppPage } from '../types/navigation'
-import type { StockSearchResult } from '../types/stock'
-import { useAuth } from '../auth/useAuth'
-import { DataStatus } from '../components/DataStatus'
-import { GlobalSearch } from '../components/GlobalSearch'
-import { ThemeControl } from '../components/ThemeControl'
-import { useDashboardQuery, useForecastsQuery, useScorecardQuery } from '../query/sharedQueries'
-import { normalizeDashboard } from '../utils/dashboardAdapter'
+import { useSelection } from '../state/SelectionContext'
 import { formatNumber, formatPercent, formatRate } from '../utils/format'
-import { statusFromProvenance } from '../utils/dataStatus'
-import type { DataStatus as DataStatusValue } from '../types/provenance'
+import { marketSession } from '../utils/marketClock'
 
-type AppShellProps = {
-  activePage: AppPage
-  children: ReactNode
-  onPageChange: (page: AppPage) => void
-  onSelectStock: (stock: StockSearchResult) => void
+const NAV_ICONS: Record<AppPage, string> = {
+  dashboard: 'fa-gauge-high',
+  analytics: 'fa-microchip',
+  predictions: 'fa-chart-line',
+  portfolio: 'fa-briefcase',
+  alerts: 'fa-bolt',
+  news: 'fa-newspaper',
+  research: 'fa-flask',
 }
 
-function statusOf(meta: Parameters<typeof statusFromProvenance>[0], failed: boolean, loading: boolean): DataStatusValue | null {
-  if (loading) return null
-  return failed ? 'unavailable' : statusFromProvenance(meta)
+function useClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return now
 }
 
-export function AppShell({ activePage, children, onPageChange, onSelectStock }: AppShellProps) {
-  const currentPageLabel = labelForPage(activePage)
+export function AppShell({ activePage, children, onPageChange }: { activePage: AppPage; children: ReactNode; onPageChange: (page: AppPage) => void }) {
   const { user, signOut } = useAuth()
-  const [authActionError, setAuthActionError] = useState<string | null>(null)
+  const { openAnalysis } = useSelection()
+  const intel = useIntel()
+  const now = useClock()
+  const [authError, setAuthError] = useState<string | null>(null)
+  const session = marketSession(now)
 
-  // Sidebar figures come from the same cached requests the pages use. Nothing here is hardcoded.
-  const dashboard = useDashboardQuery()
-  const forecasts = useForecastsQuery()
-  const scorecard = useScorecardQuery()
-  const normalized = normalizeDashboard(dashboard.data?.data)
-  const index = normalized.indices[0]
-  const marketStatus = statusOf(dashboard.data?.meta?.provenance, Boolean(dashboard.error) && !dashboard.data, dashboard.loading)
-  const forecastList = forecasts.data?.data
-  const forecastStatus = statusOf(forecasts.data?.meta?.provenance, Boolean(forecasts.error) && !forecasts.data, forecasts.loading)
-  const board = scorecard.data?.data
-  const boardStatus = statusOf(scorecard.data?.meta?.provenance, Boolean(scorecard.error) && !scorecard.data, scorecard.loading)
+  const nifty = intel.indices[0]
+  const medianAnn = median(intel.rows.map((row) => row.annVol))
+  const scoreboard = intel.scorecard.data?.data
+  const hitRate = scoreboard?.coverage?.observed_80
+  const upCount = intel.indices.filter((slot) => slot.pct >= 0).length
+  const elevated = intel.rows.filter((row) => row.regime === 'Elevated').length
+  const syncPct = intel.forecasts.loading ? 35 : intel.forecastPayload?.status === 'ok' ? 100 : intel.forecastPayload ? 70 : 20
 
-  async function handleSignOut() {
-    setAuthActionError(null)
-    try {
-      await signOut()
-    } catch (error) {
-      setAuthActionError(error instanceof Error ? error.message : 'Sign out failed.')
-    }
-  }
+  const indexSpark = useCallback(() => sparkConfig(SAMPLE_INDEX_SPARK, '#4ade80', 'rgba(74,222,128,0.2)'), [])
+  const divergenceSpark = useCallback(() => sparkConfig(SAMPLE_DIVERGENCE_SPARK, '#4fd1c5'), [])
+
+  const clock = useMemo(
+    () =>
+      now.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
+    [now],
+  )
 
   function handleNavigate(event: MouseEvent<HTMLAnchorElement>, page: AppPage) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
@@ -57,125 +65,194 @@ export function AppShell({ activePage, children, onPageChange, onSelectStock }: 
     onPageChange(page)
   }
 
-  const navLinks = appRoutes.map((item) => (
+  async function handleAuth() {
+    setAuthError(null)
+    if (!user) {
+      onPageChange('portfolio')
+      return
+    }
+    try {
+      await signOut()
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Sign out failed.')
+    }
+  }
+
+  const initials = (user?.email ?? 'Guest').slice(0, 2).toUpperCase()
+  const navItems = appRoutes.map((route) => (
     <a
-      aria-current={activePage === item.id ? 'page' : undefined}
-      className={activePage === item.id ? 'active' : ''}
-      href={pathForPage(item.id)}
-      key={item.id}
-      onClick={(event) => handleNavigate(event, item.id)}
+      aria-current={activePage === route.id ? 'page' : undefined}
+      className={activePage === route.id ? 'sb-nav-item sb-nav-item--active' : 'sb-nav-item'}
+      href={pathForPage(route.id)}
+      key={route.id}
+      onClick={(event) => handleNavigate(event, route.id)}
     >
-      {item.label}
+      <i aria-hidden="true" className={`fa-solid ${NAV_ICONS[route.id]}`} />
+      <span>{route.label}</span>
     </a>
   ))
 
   return (
-    <div className="stocksense-app">
+    <div className="app-shell">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-      <header className="stocksense-header">
-        <div className="stocksense-brand">
-          <span className="stocksense-atom" aria-hidden="true" />
-          <span className="stocksense-brand-text">StockSense</span>
-          <span className="stocksense-live">
-            NSE/BSE {marketStatus ? <DataStatus status={marketStatus} /> : <span className="data-status">Checking…</span>}
-          </span>
-        </div>
-        <nav aria-label="Primary" className="stocksense-top-nav">
-          {navLinks}
-        </nav>
-        <div className="stocksense-header-tools">
-          <GlobalSearch onSelect={onSelectStock} />
-          <ThemeControl />
-          {authActionError ? <span role="alert" className="text-xs text-rose-300">{authActionError}</span> : null}
-          <button
-            className="stocksense-avatar"
-            type="button"
-            aria-label={user ? 'Sign out' : 'Sign in'}
-            onClick={() => {
-              if (user) void handleSignOut()
-              else onPageChange('portfolio')
-            }}
-            title={user?.email ?? 'Sign in'}
-          >
-            {user ? 'Out' : 'In'}
+      <aside aria-label="Market summary" className="sidebar">
+        <div className="sidebar-header">
+          <div className="logo-mark">
+            <i aria-hidden="true" className="fa-solid fa-atom" />
+          </div>
+          <div className="logo-text">
+            <span className="logo-name">
+              NEXUS AI<span className="logo-quantum">QUANTUM</span>
+            </span>
+          </div>
+          <button className="logo-bell" onClick={() => onPageChange('alerts')} title="Alerts" type="button" aria-label="Open alerts">
+            <i aria-hidden="true" className="fa-solid fa-bell" style={{ fontSize: 13 }} />
           </button>
         </div>
-      </header>
-      <div className="stocksense-main">
-        <aside className="stocksense-sidebar" aria-label="Market summary">
-          <div className="stocksense-sidebar-title">
-            <span className="stocksense-atom small" aria-hidden="true" />
-            <div>
-              <strong>StockSense</strong>
-              <span>Market intelligence desk</span>
+
+        <nav aria-label="Primary" className="sb-card sb-nav">
+          {navItems}
+        </nav>
+
+        <div className="sb-card sb-card--dashboard">
+          <div className="sb-card-header">
+            <div className="sb-card-icon sb-card-icon--yellow">
+              <i aria-hidden="true" className="fa-solid fa-earth-asia" style={{ fontSize: 13 }} />
+            </div>
+            <span className="sb-card-title">Market Pulse</span>
+            <span className="sb-stat-green">{formatNumber(nifty.value)}</span>
+            <span className={nifty.pct >= 0 ? 'sb-badge-green' : 'sb-badge-red'}>{formatPercent(nifty.pct)}</span>
+          </div>
+          <div className="sb-row">
+            <div className="sb-row-icon"><i aria-hidden="true" className="fa-solid fa-chart-line" style={{ fontSize: 11 }} /></div>
+            <span className="sb-row-label">Stocks Tracked</span>
+            <span className="sb-row-val">{intel.rows.length || '--'}</span>
+          </div>
+          <div className="sb-row">
+            <div className="sb-row-icon"><i aria-hidden="true" className="fa-solid fa-wave-square" style={{ fontSize: 11 }} /></div>
+            <span className="sb-row-label">Forecast Feed</span>
+            <div className="sb-row-right">
+              <span className="sb-tag">{intel.forecastPayload?.status === 'ok' ? 'Live' : (intel.forecastPayload?.status ?? '...').toUpperCase()}</span>
             </div>
           </div>
-          <div className="stocksense-side-card accent-yellow">
-            <div className="side-card-head">
-              <b>{index?.name ?? 'Market'}</b>
-              {marketStatus ? <DataStatus status={marketStatus} /> : null}
-            </div>
-            <div className="side-row">
-              <span>Level</span>
-              <b>{index ? formatNumber(index.price) : '--'}</b>
-            </div>
-            <div className="side-row">
-              <span>Change</span>
-              <b className={index?.changePercent === undefined ? '' : index.changePercent >= 0 ? 'green' : 'red'}>
-                {index?.changePercent === undefined ? '--' : formatPercent(index.changePercent)}
-              </b>
+        </div>
+
+        <div className="sb-card sb-card--chart">
+          <div className="sb-chart-header">
+            <div className="sb-chart-badge">Vol Index</div>
+            <div className="sb-chart-stats">
+              <span className="sb-chart-pct">Annualised</span>
+              <SampleTag detail="The trend line is sample data. The level is the live median annualised volatility." />
             </div>
           </div>
-          <div className="stocksense-side-section">
-            <div className="side-card-head">
-              <b>Volatility forecasts</b>
-              {forecastStatus ? <DataStatus status={forecastStatus} /> : null}
-            </div>
-            <div className="side-row">
-              <span>Stocks covered</span>
-              <b>{forecastList?.forecasts?.length ? formatNumber(forecastList.forecasts.length) : '--'}</b>
-            </div>
-            <div className="side-row">
-              <span>As of</span>
-              <b>{forecastList?.as_of_date ?? '--'}</b>
-            </div>
-            <div className="side-row">
-              <span>Horizon</span>
-              <b>{forecastList?.horizon_days ? `${forecastList.horizon_days} trading days` : '--'}</b>
+          <div className="sb-chart-wrap"><ChartCanvas build={indexSpark} label="Volatility index trend" /></div>
+          <div className="sb-chart-footer">
+            <span className="sb-chart-price">{medianAnn === undefined ? '--' : `${medianAnn.toFixed(1)}%`}</span>
+            <div className="sb-chart-tags">
+              <span className="sb-tag-sm">{intel.horizon}D</span>
+              <span className="sb-stat-green-sm">{elevated} elevated</span>
             </div>
           </div>
-          <div className="stocksense-side-section">
-            <div className="side-card-head">
-              <b>Forecast scorecard</b>
-              {boardStatus ? <DataStatus status={boardStatus} /> : null}
-            </div>
-            <div className="side-row">
-              <span>Scored forecasts</span>
-              <b>{board?.scored_forecasts === undefined ? '--' : `${board.scored_forecasts} / ${board.min_for_verdict ?? '--'}`}</b>
-            </div>
-            <div className="side-row">
-              <span>80% range hit rate</span>
-              <b>{board?.coverage ? formatRate(board.coverage.observed_80) : '--'}</b>
-            </div>
+        </div>
+
+        <div className="sb-section">
+          <div className="sb-section-header">
+            <div className="sb-section-icon"><i aria-hidden="true" className="fa-solid fa-brain" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
+            <span className="sb-section-title">Forecast Health</span>
           </div>
-          <nav aria-label="Primary" className="stocksense-mobile-nav">
-            {navLinks}
-          </nav>
-        </aside>
-        <section className="stocksense-workspace">
-          <div className="stocksense-topbar">
-            <div>
-              <span className="topbar-kicker">StockSense Terminal</span>
-              <h1>{currentPageLabel}</h1>
-            </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-circle-dot" style={{ fontSize: 10, color: '#a78bfa' }} /></div>
+            <span className="sb-section-label">Scored Forecasts</span>
+            <strong className="sb-row-val">{scoreboard?.scored_forecasts ?? '--'}</strong>
           </div>
-          <main className="stocksense-content" id="main-content" tabIndex={-1}>
-            {children}
-          </main>
-        </section>
-      </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-bullseye" style={{ fontSize: 10, color: '#4fd1c5' }} /></div>
+            <span className="sb-section-label">80% Range Hit</span>
+            <span className="sb-val-cyan">{hitRate === undefined ? 'Pending' : formatRate(hitRate)}</span>
+          </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-layer-group" style={{ fontSize: 10, color: '#f0c040' }} /></div>
+            <span className="sb-section-label">Model</span>
+            <span className="sb-val-green">{intel.modelVersion ? 'Ensemble' : '--'}</span>
+          </div>
+        </div>
+
+        <div className="sb-section">
+          <div className="sb-section-header">
+            <div className="sb-section-icon"><i aria-hidden="true" className="fa-solid fa-satellite-dish" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
+            <span className="sb-section-title">Market Snapshot</span>
+            <span className="sb-btn-how">{session.status}</span>
+          </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-arrow-trend-up" style={{ fontSize: 10, color: '#4ade80' }} /></div>
+            <span className="sb-section-label">Index Breadth</span>
+            <span className="sb-val-green-dot">● {upCount}/{intel.indices.length}</span>
+          </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-code-branch" style={{ fontSize: 10, color: '#4fd1c5' }} /></div>
+            <span className="sb-section-label">Trend Divergence</span>
+            <div className="spark-box"><ChartCanvas build={divergenceSpark} label="Trend divergence" /></div>
+          </div>
+          <div className="sb-section-row">
+            <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-clock" style={{ fontSize: 10, color: '#a78bfa' }} /></div>
+            <span className="sb-section-label">Next Open</span>
+            <span className="sb-badge-cyan">{session.nextOpen}</span>
+          </div>
+        </div>
+
+        <div className="sb-card sb-card--sync">
+          <div className="sb-sync-row">
+            <div className="sb-sync-icon"><i aria-hidden="true" className="fa-solid fa-rotate" style={{ fontSize: 11 }} /></div>
+            <span className="sb-sync-label">Data Sync</span>
+            <div className="sb-sync-bar"><div className="sb-sync-fill" style={{ width: `${syncPct}%` }} /></div>
+            <div className="sb-sync-check"><i aria-hidden="true" className="fa-solid fa-circle-check" style={{ fontSize: 11 }} /></div>
+          </div>
+          <div className="sb-sync-note">As of {intel.asOf ?? '--'}</div>
+        </div>
+
+        <div className="sb-bottom-btns">
+          <button className="sb-bottom-btn sb-bottom-btn--active" onClick={() => invalidateQueries()} type="button">
+            <i aria-hidden="true" className="fa-solid fa-rotate" style={{ fontSize: 9 }} /> Refresh Data
+          </button>
+          <button className="sb-bottom-btn" onClick={() => void handleAuth()} type="button">
+            <i aria-hidden="true" className={`fa-solid ${user ? 'fa-right-from-bracket' : 'fa-right-to-bracket'}`} style={{ fontSize: 9 }} /> {user ? 'Sign Out' : 'Sign In'}
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <div className="tb-ip-badge" title={`NSE session: ${session.session}`}>
+              <i aria-hidden="true" className="fa-solid fa-circle" style={{ fontSize: 8, color: session.open ? '#4ade80' : '#f0c040' }} />
+              <span className="tb-ip">NSE</span>
+              <span className="tb-port">{session.status}</span>
+            </div>
+            <div className="tb-sep" />
+            <h1 className="tb-page">{labelForPage(activePage)}</h1>
+          </div>
+          <div className="topbar-right">
+            <GlobalSearch onSelect={(stock) => openAnalysis(stock.symbol)} />
+            <button className="tb-notif" onClick={() => onPageChange('alerts')} type="button">
+              <i aria-hidden="true" className="fa-solid fa-circle" style={{ fontSize: 8, color: elevated ? '#fb923c' : '#4fd1c5' }} />
+              <span className="tb-notif-text">{elevated ? `${elevated} Elevated` : 'No Alerts'}</span>
+            </button>
+            <div className="tb-date-chip">{clock}</div>
+            <button aria-label={user ? 'Sign out' : 'Sign in'} className="tb-avatar" onClick={() => void handleAuth()} title={user?.email ?? 'Sign in'} type="button">
+              {initials}
+            </button>
+          </div>
+        </header>
+        <nav aria-label="Primary mobile" className="mobile-nav">
+          {navItems}
+        </nav>
+        {authError ? <div className="banner-error" role="alert">{authError}</div> : null}
+        <div className="content-grid" id="main-content" tabIndex={-1}>
+          {children}
+        </div>
+      </main>
     </div>
   )
 }

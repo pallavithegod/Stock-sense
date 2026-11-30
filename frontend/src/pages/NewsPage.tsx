@@ -1,198 +1,93 @@
-import { useCallback, useState } from 'react'
-import { getAlertsWithMeta, getMarketNewsWithMeta, getSymbolNews } from '../api/news'
-import { DataStatus } from '../components/DataStatus'
-import { MetricCard } from '../components/MetricCard'
-import { SectionHeader } from '../components/SectionHeader'
-import { StatePanel } from '../components/StatePanel'
-import { useQuery } from '../query/useQuery'
-import { statusFromProvenance } from '../utils/dataStatus'
-import { formatNumber } from '../utils/format'
-import { AlertsList, ArticleCard } from './news/NewsPresentation'
-import { asArray, asRecord, sentimentTone } from './news/newsView'
+import { useMemo } from 'react'
+import { Bar, CardTitle, Loading, PageHeader, SampleTag, Stat } from '../components/ui'
+import { SAMPLE_NEWS } from '../data/samples'
+import { useIntel } from '../data/useIntel'
+import { cx } from '../utils/format'
+import { ageLabel, articleInsight, articleSource, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
+import type { Sentiment } from '../utils/news'
+import type { NewsArticle } from '../types/news'
+
+const TONE: Record<Sentiment, string> = { positive: 'sbadge-b', negative: 'sbadge-s', neutral: 'sbadge-h', unrated: 'sbadge-n' }
+
+function NewsCard({ article, sample }: { article: NewsArticle; sample?: boolean }) {
+  const url = articleUrl(article)
+  const sentiment = sentimentOf(article)
+  const score = sentimentScore(article)
+  const insight = articleInsight(article)
+  return (
+    <article className="news-card">
+      <div className="news-card-top"><span>{articleSource(article)}</span><span>{sample ? 'Sample' : ageLabel(article)}</span></div>
+      <h4>{url ? <a href={url} rel="noreferrer noopener" target="_blank">{article.title}</a> : article.title}</h4>
+      <div className="news-card-sent">
+        <span className={cx('sbadge', TONE[sentiment])}>{sentiment.toUpperCase()}</span>
+        <Bar tone={score > 0 ? 'green' : score < 0 ? 'red' : 'yellow'} value={Math.abs(score) * 100 || 8} />
+      </div>
+      {insight ? <p className="news-card-why"><b>Why it matters:</b> {insight}</p> : null}
+    </article>
+  )
+}
 
 export function NewsPage() {
-  const [symbol, setSymbol] = useState('')
-  const [submittedSymbol, setSubmittedSymbol] = useState('')
-  const loadMarketNews = useCallback((signal: AbortSignal) => getMarketNewsWithMeta({ signal }), [])
-  const loadAlerts = useCallback((signal: AbortSignal) => getAlertsWithMeta({ signal }), [])
-  const loadSymbolNews = useCallback(
-    (signal: AbortSignal) => getSymbolNews(submittedSymbol, { signal }),
-    [submittedSymbol],
+  const intel = useIntel()
+  const payload = intel.news.data?.data
+  const live = payload?.articles ?? []
+  const usingSample = !live.length && !intel.news.loading
+  const sampleArticles = useMemo<NewsArticle[]>(
+    () => SAMPLE_NEWS.map((item) => ({ title: item.title, source: item.source, sentiment: item.sentiment, sentiment_score: item.score, sector: item.sector, why_it_matters: item.why })),
+    [],
   )
-  const marketNews = useQuery({
-    key: ['news', 'market'],
-    queryFn: loadMarketNews,
-    retry: 1,
-    staleMs: 60_000,
-  })
-  const alerts = useQuery({
-    key: ['news', 'alerts'],
-    queryFn: loadAlerts,
-    retry: 1,
-    staleMs: 60_000,
-  })
-  const symbolNews = useQuery({
-    enabled: Boolean(submittedSymbol),
-    key: ['news', 'symbol', submittedSymbol],
-    queryFn: loadSymbolNews,
-    retry: 1,
-    staleMs: 60_000,
-  })
+  const articles = (usingSample ? sampleArticles : live).slice(0, 35)
+  const ratedCount = articles.filter((article) => sentimentOf(article) !== 'unrated').length
+  const average = ratedCount ? articles.reduce((sum, article) => sum + sentimentScore(article), 0) / ratedCount : 0
+  const mood = !ratedCount ? 'UNRATED' : average > 0.1 ? 'POSITIVE' : average < -0.1 ? 'NEGATIVE' : 'NEUTRAL'
 
-  const marketPayload = marketNews.data?.data
-  const alertsPayload = alerts.data?.data
-  const hasAlertRows = Boolean(alertsPayload?.alerts?.length)
-  const sentiment = asRecord(marketPayload?.sentiment)
-  const articles = marketPayload?.articles ?? []
-  const symbolArticles = symbolNews.data?.articles ?? []
-  const newsStatus = articles.length ? statusFromProvenance(marketNews.data?.meta?.provenance) : 'unavailable'
-  const sectors = Object.entries(asRecord(marketPayload?.sectorwise)).slice(0, 6)
-  const heatmap = asArray(marketPayload?.heatmap ?? sentiment.heatmap).slice(0, 6)
+  const bySector = useMemo(() => {
+    const groups = new Map<string, NewsArticle[]>()
+    for (const article of articles) {
+      const key = typeof article.sector === 'string' && article.sector ? article.sector : null
+      if (key) groups.set(key, [...(groups.get(key) ?? []), article])
+    }
+    return [...groups.entries()]
+  }, [articles])
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="mb-6">
-        <div className="text-sm font-medium uppercase text-cyan-300">News</div>
-        <h1 className="mt-1 text-2xl font-semibold text-white">Market News Desk</h1>
+    <>
+      <PageHeader title="Market News & Sentiment" subtitle="Headlines from the live market feed, with sentiment where the feed provides it." actions={usingSample ? <SampleTag detail="The live feed returned no articles, so sample headlines are shown." /> : undefined} />
+
+      <div className="card">
+        <CardTitle icon="fa-gauge">Market Sentiment</CardTitle>
+        <div className="stat-grid">
+          <Stat label="Sentiment score" value={ratedCount ? `${Math.round(average * 100)}` : 'n/a'} />
+          <Stat label="Mood" tone={mood === 'POSITIVE' ? 'pos' : mood === 'NEGATIVE' ? 'neg' : undefined} value={mood} />
+          <Stat label="Sources" value={articles.length} />
+        </div>
+        <div className="heatmap" aria-label="Sentiment heatmap">
+          {articles.map((article, index) => {
+            const sentiment = sentimentOf(article)
+            return <span className={cx('heat-bar', `heat-bar--${sentiment}`)} key={index} style={{ height: `${14 + Math.abs(sentimentScore(article)) * 26}px` }} title={`${article.title} (${sentiment})`} />
+          })}
+        </div>
+        {!ratedCount && articles.length ? <p className="panel-note">The live feed returns headlines without sentiment scores, so articles show as Unrated.</p> : null}
       </div>
 
-      <div className="grid gap-3 md:grid-cols-4">
-        <MetricCard
-          metric={{
-            label: 'Sentiment',
-            value: String(sentiment.label ?? marketPayload?.label ?? '--'),
-            detail: `${formatNumber(sentiment.total_articles ?? articles.length)} articles`,
-            tone: sentimentTone(sentiment.label ?? marketPayload?.label),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Score',
-            value: formatNumber(sentiment.overall_score ?? marketPayload?.sentiment_score),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Confidence',
-            value: formatNumber(sentiment.confidence ?? marketPayload?.confidence),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Triggered alerts',
-            value: hasAlertRows ? (alertsPayload?.triggered_today ?? '--') : '--',
-            detail: hasAlertRows ? `${alertsPayload?.active_alerts ?? 0} active` : 'Alert service not available yet',
-            tone: hasAlertRows && (alertsPayload?.triggered_today ?? 0) > 0 ? 'warning' : 'neutral',
-          }}
-        />
+      <div className="card">
+        <CardTitle icon="fa-newspaper">Top Market News</CardTitle>
+        {intel.news.loading && !articles.length ? <Loading>Loading headlines...</Loading> : <div className="news-grid">{articles.map((article, index) => <NewsCard article={article} key={index} sample={usingSample} />)}</div>}
       </div>
 
-      <div className="mt-5 grid gap-4 xl:grid-cols-[1.3fr_0.8fr]">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader action={marketNews.loading ? undefined : <DataStatus status={newsStatus} />} eyebrow="Market" title="Latest articles" />
-          <div className="mt-4 space-y-3">
-            {marketNews.loading ? (
-              <StatePanel title="Loading news" description="Fetching market news." />
-            ) : marketNews.error ? (
-              <StatePanel title="News unavailable" description={marketNews.error} />
-            ) : articles.length ? (
-              articles.slice(0, 8).map((article, index) => <ArticleCard article={article} key={`${article.title}-${index}`} />)
-            ) : (
-              <StatePanel title="No news" description="No market news is available right now." />
-            )}
+      {bySector.length ? (
+        <div className="card">
+          <CardTitle icon="fa-industry">Sector Intelligence</CardTitle>
+          <div className="sector-grid">
+            {bySector.map(([sector, list]) => (
+              <section key={sector}>
+                <h4 className="sector-title">{sector} Sector</h4>
+                {list.slice(0, 5).map((article, index) => <NewsCard article={article} key={index} sample={usingSample} />)}
+              </section>
+            ))}
           </div>
-        </section>
-
-        <aside className="space-y-4">
-          <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-            <SectionHeader eyebrow="Symbol" title="Focused news" />
-            <form
-              className="mt-4 flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                setSubmittedSymbol(symbol.trim().toUpperCase())
-              }}
-            >
-              <label className="sr-only" htmlFor="news-symbol">
-                Stock symbol
-              </label>
-              <input
-                id="news-symbol"
-                className="h-10 min-w-0 flex-1 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-300/50"
-                onChange={(event) => setSymbol(event.target.value)}
-                placeholder="INFY, TCS..."
-                value={symbol}
-              />
-              <button className="rounded-md bg-cyan-300 px-3 text-sm font-medium text-slate-950" type="submit">
-                Search
-              </button>
-            </form>
-            <div className="mt-4 space-y-3">
-              {submittedSymbol && symbolNews.loading ? (
-                <StatePanel title="Loading symbol news" description={`Fetching ${submittedSymbol} coverage.`} />
-              ) : submittedSymbol && symbolNews.error ? (
-                <StatePanel title="Symbol news unavailable" description={symbolNews.error} />
-              ) : submittedSymbol && symbolArticles.length ? (
-                symbolArticles.slice(0, 4).map((article, index) => <ArticleCard article={article} key={`${article.title}-${index}`} />)
-              ) : (
-                <StatePanel title="No symbol selected" description="Search a symbol to load focused news." />
-              )}
-            </div>
-          </section>
-
-          <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-            <SectionHeader eyebrow="Alerts" title="Active watches" />
-            <div className="mt-4">
-              {alerts.loading ? (
-                <StatePanel title="Loading alerts" description="Checking active alert rows." />
-              ) : alerts.error ? (
-                <StatePanel title="Alerts unavailable" description={alerts.error} />
-              ) : (
-                <AlertsList alerts={alertsPayload?.alerts ?? []} />
-              )}
-            </div>
-          </section>
-        </aside>
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-2">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Sectors" title="Sector sentiment" />
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {sectors.length ? (
-              sectors.map(([sector, value]) => (
-                <div className="rounded-md bg-slate-950/40 p-3" key={sector}>
-                  <div className="font-medium text-white">{sector}</div>
-                  <div className="mt-1 text-xs text-slate-500">{String(value).slice(0, 120)}</div>
-                </div>
-              ))
-            ) : (
-              <StatePanel title="No sector data" description="Sector sentiment is not available yet." />
-            )}
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Heatmap" title="Sentiment heat" />
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            {heatmap.length ? (
-              heatmap.map((item, index) => {
-                const row = asRecord(item)
-                return (
-                  <div className="rounded-md bg-slate-950/40 p-3" key={index}>
-                    <div className="font-medium text-white">{String(row.label ?? row.sector ?? `Signal ${index + 1}`)}</div>
-                    <div className="mt-1 text-xs text-slate-500">
-                      Score {formatNumber(row.score ?? row.value)} | {String(row.sentiment ?? '')}
-                    </div>
-                  </div>
-                )
-              })
-            ) : (
-              <StatePanel title="No heatmap" description="Sentiment heatmap data is not available yet." />
-            )}
-          </div>
-        </section>
-      </div>
-    </div>
+        </div>
+      ) : null}
+    </>
   )
 }

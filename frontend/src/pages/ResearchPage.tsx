@@ -1,199 +1,248 @@
-import { useCallback, useState } from 'react'
-import { getEmotionalState, getFuturesAnalysis, getResearchWithMeta } from '../api/news'
-import { DataStatus } from '../components/DataStatus'
-import { MetricCard } from '../components/MetricCard'
-import { SectionHeader } from '../components/SectionHeader'
-import { StatePanel } from '../components/StatePanel'
-import { useQuery } from '../query/useQuery'
-import { statusFromProvenance } from '../utils/dataStatus'
-import { formatNumber, formatPercent } from '../utils/format'
-import { normalizeInsight } from './research/researchView'
-import { FuturesPanel, InsightCard, KeyValuePanel, ReportCard } from './research/ResearchPresentation'
-import { asRecord } from './research/researchView'
+import { useCallback, useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
+import { ChartCanvas } from '../components/ChartCanvas'
+import { GlobalSearch } from '../components/GlobalSearch'
+import { Bar, CardTitle, Loading, RegimeBadge, SampleTag } from '../components/ui'
+import { REGIMES, regimeMix, sectorVolatility } from '../data/intel'
+import type { IntelRow } from '../data/intel'
+import type { StockBar } from '../types/stock'
+import { SAMPLE_CORRELATED } from '../data/samples'
+import { useIntel, useSymbolData } from '../data/useIntel'
+import { useSelection } from '../state/SelectionContext'
+import { cx, formatNumber, formatPercent, formatRate } from '../utils/format'
+import { marketSession } from '../utils/marketClock'
+import { formatRangePct, formatRangePrice } from '../utils/rangeFormat'
+import { ageLabel, articleSource, articleUrl, sentimentOf } from '../utils/news'
+import { closesOf, regimeTimeline } from '../utils/technicals'
+import { stockChange, stockPrice } from '../utils/stockAdapter'
+
+const FRAMES = [
+  { id: '1W', bars: 5 },
+  { id: '1M', bars: 21 },
+  { id: '3M', bars: 63 },
+  { id: '1Y', bars: 252 },
+] as const
+
+const SEGMENT_COLOR = { RANGING: '#60a5fa', TRENDING: '#4ade80', 'HIGH VOL': '#f87171' } as const
+
+type Answer = { question: string; answer: string }
+
+function buildResearchChart(bars: StockBar[], frame: string, row: IntelRow | undefined) {
+  const size = FRAMES.find((item) => item.id === frame)?.bars ?? 63
+  const slice = bars.slice(-size).filter((bar) => Number.isFinite(bar.close))
+  const horizon = row?.horizon ?? 5
+  const past = slice.map((bar) => bar.timestamp.slice(0, 10))
+  const future = row ? Array.from({ length: horizon }, (_, index) => `D+${index + 1}`) : []
+  const labels = [...past, ...future]
+  const closes = [...slice.map((bar) => bar.close), ...future.map(() => null)]
+  const lastIndex = slice.length - 1
+  const band = (pct: number | undefined) =>
+    labels.map((_, index) => (!row || pct === undefined || index < lastIndex ? null : row.price * (1 + (pct / 100) * Math.sqrt((index - lastIndex) / horizon))))
+  const base = { pointRadius: 0, borderWidth: 1.4, tension: 0.2, spanGaps: false }
+  return {
+    type: 'line' as const,
+    data: {
+      labels,
+      datasets: [
+        { ...base, label: 'Close', data: closes, borderColor: '#4fd1c5', borderWidth: 2, backgroundColor: 'rgba(79,209,197,0.08)', fill: true },
+        { ...base, label: 'P95', data: band(row?.high90Pct), borderColor: 'rgba(240,192,64,0.55)', borderDash: [4, 4] },
+        { ...base, label: 'P90', data: band(row?.high80Pct), borderColor: '#f0c040', borderDash: [4, 4] },
+        { ...base, label: 'P10', data: band(row?.low80Pct), borderColor: '#f0c040', borderDash: [4, 4] },
+        { ...base, label: 'P5', data: band(row?.low90Pct), borderColor: 'rgba(240,192,64,0.55)', borderDash: [4, 4] },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 600 },
+      interaction: { mode: 'index' as const, intersect: false },
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { maxTicksLimit: 6 } },
+        y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { callback: (v: string | number) => formatNumber(Number(v)) } },
+      },
+    },
+  }
+}
 
 export function ResearchPage() {
-  const [symbol, setSymbol] = useState('')
-  const [submittedSymbol, setSubmittedSymbol] = useState('')
-  const loadResearch = useCallback((signal: AbortSignal) => getResearchWithMeta({ signal }), [])
-  const loadEmotional = useCallback(
-    (signal: AbortSignal) => getEmotionalState(submittedSymbol, { signal }),
-    [submittedSymbol],
-  )
-  const loadFutures = useCallback(
-    (signal: AbortSignal) => getFuturesAnalysis(submittedSymbol, { signal }),
-    [submittedSymbol],
-  )
-  const research = useQuery({
-    key: ['research', 'overview'],
-    queryFn: loadResearch,
-    retry: 1,
-    staleMs: 60_000,
-  })
-  const emotional = useQuery({
-    enabled: Boolean(submittedSymbol),
-    key: ['research', 'emotional', submittedSymbol],
-    queryFn: loadEmotional,
-    retry: 1,
-    staleMs: 60_000,
-  })
-  const futures = useQuery({
-    enabled: Boolean(submittedSymbol),
-    key: ['research', 'futures', submittedSymbol],
-    queryFn: loadFutures,
-    retry: 1,
-    staleMs: 60_000,
-  })
+  const { focusSymbol, setFocusSymbol, navigate, watchlist, toggleWatch, openAnalysis } = useSelection()
+  const intel = useIntel()
+  const data = useSymbolData(focusSymbol)
+  const [frame, setFrame] = useState<(typeof FRAMES)[number]['id']>('3M')
+  const [prompt, setPrompt] = useState('')
+  const [answers, setAnswers] = useState<Answer[]>([])
 
-  const researchData = research.data?.data
-  const reports = researchData?.researchreports ?? []
-  const insights = (researchData?.aiinsights ?? []).map(normalizeInsight)
-  const performance = researchData?.model_performance ?? {}
-  const liveStats = researchData?.live_stats ?? {}
-  const researchStatus = insights.length || reports.length ? statusFromProvenance(research.data?.meta?.provenance) : 'unavailable'
+  const row = intel.rows.find((item) => item.symbol === focusSymbol)
+  const entry = intel.directory.get(focusSymbol)
+  const quote = data.quote.data?.data
+  const bars = useMemo(() => data.history.data?.data.prices ?? [], [data.history.data])
+  const allCloses = useMemo(() => closesOf(bars), [bars])
+  const price = (quote ? stockPrice(quote) : undefined) ?? row?.price
+  const change = quote ? stockChange(quote) : undefined
+  const mix = useMemo(() => regimeMix(intel.rows), [intel.rows])
+  const sectors = useMemo(() => sectorVolatility(intel.rows), [intel.rows])
+  const maxSector = Math.max(0.01, ...sectors.map((item) => item.avgVol))
+  const elevated = useMemo(() => intel.rows.filter((item) => item.regime === 'Elevated').sort((a, b) => b.percentile - a.percentile).slice(0, 3), [intel.rows])
+  const timeline = useMemo(() => regimeTimeline(allCloses), [allCloses])
+  const timelineTotal = timeline.reduce((sum, segment) => sum + segment.bars, 0)
+  const articles = data.news.data?.articles ?? []
+  const session = marketSession()
+  const hitRate = intel.scorecard.data?.data.coverage?.observed_80
+  const watched = watchlist.includes(focusSymbol)
+  const rated = articles.map(sentimentOf).filter((item) => item !== 'unrated')
+  const mood = !rated.length ? 'UNRATED' : rated.filter((item) => item === 'positive').length > rated.filter((item) => item === 'negative').length ? 'POSITIVE' : rated.filter((item) => item === 'negative').length > rated.filter((item) => item === 'positive').length ? 'NEGATIVE' : 'NEUTRAL'
+
+  // The React Compiler cannot prove the row is immutable here, though it is only read.
+
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
+  const chartBuild = useCallback(() => buildResearchChart(bars, frame, row), [bars, frame, row])
+
+  function ask(event: FormEvent) {
+    event.preventDefault()
+    const question = prompt.trim() || `Analyse ${focusSymbol} volatility...`
+    const answer = row
+      ? `${focusSymbol}: expected ${row.horizon}-day move ±${row.expVol.toFixed(2)}% (${row.annVol.toFixed(1)}% annualised), ${row.regime.toLowerCase()} regime at the ${Math.round(row.percentile)}th percentile. 80% range ${formatRangePct(row.low80Pct, row.high80Pct)} (${formatRangePrice(row.low80Price, row.high80Price)}). ${articles.length} recent headlines, sentiment ${mood.toLowerCase()}. This is a rule-based summary of stored forecasts, not a language model, and it gives no buy or sell view.`
+      : `${focusSymbol} has no stored volatility forecast yet, so there is nothing to summarise.`
+    setAnswers((current) => [{ question, answer }, ...current].slice(0, 4))
+    setPrompt('')
+  }
 
   return (
-    <div className="mx-auto max-w-7xl">
-      <div className="mb-6">
-        <div className="text-sm font-medium uppercase text-cyan-300">Research</div>
-        <h1 className="mt-1 text-2xl font-semibold text-white">Research Cockpit</h1>
-        <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-          Review AI research reports, model performance, market insights, and symbol-level emotional
-          futures analysis.
-        </p>
+    <>
+      <div className="card research-head">
+        <div className="research-id">
+          <span className="logo-name">NEXUS AI<span className="logo-quantum">QUANTUM</span></span>
+          <strong className="cockpit-symbol">{focusSymbol}</strong>
+          <span className="muted">{entry?.name ?? quote?.name ?? ''}</span>
+        </div>
+        <div className="research-price">
+          <strong>{price === undefined ? '--' : `₹${formatNumber(price)}`}</strong>
+          <span className={cx(change !== undefined && (change >= 0 ? 'chg-g' : 'chg-r'))}>{change === undefined ? '' : formatPercent(change)}</span>
+          <span className="meta-badge">NSE</span>
+          <span className="meta-badge">LTP</span>
+          <span className="meta-badge">{session.session}</span>
+          <span className="live-badge"><i aria-hidden="true" className="fa-solid fa-circle" style={{ fontSize: 7 }} />{session.open ? 'LIVE' : 'CLOSED'}</span>
+        </div>
+        <div className="research-tools">
+          <GlobalSearch onSelect={(stock) => setFocusSymbol(stock.symbol)} placeholder="Switch stock..." />
+          <button aria-label={watched ? 'Remove from watchlist' : 'Add to watchlist'} aria-pressed={watched} className="icon-btn" onClick={() => toggleWatch(focusSymbol)} type="button"><i aria-hidden="true" className={`fa-${watched ? 'solid' : 'regular'} fa-star`} /></button>
+          <button className="btn btn--sm" onClick={() => openAnalysis(focusSymbol)} type="button">Full analysis</button>
+          <button aria-label="Close research" className="icon-btn" onClick={() => navigate('dashboard')} type="button"><i aria-hidden="true" className="fa-solid fa-xmark" /></button>
+        </div>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-4">
-        <MetricCard
-          metric={{
-            label: 'Symbols analyzed',
-            value: formatNumber(liveStats.total_symbols_analyzed),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Predictions',
-            value: formatNumber(liveStats.total_predictions),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Avg confidence',
-            value: formatNumber(liveStats.avg_confidence),
-          }}
-        />
-        <MetricCard
-          metric={{
-            label: 'Bullish ratio',
-            value: formatPercent(Number(liveStats.bullish_ratio) * 100),
-          }}
-        />
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Reports" title="AI research" />
-          <div className="mt-4 space-y-3">
-            {research.loading ? (
-              <StatePanel title="Loading research" description="Fetching research output." />
-            ) : research.error ? (
-              <StatePanel title="Research unavailable" description={research.error} />
-            ) : reports.length ? (
-              reports.map((report, index) => <ReportCard report={report} key={`${report.title}-${index}`} />)
-            ) : (
-              <StatePanel
-                title="No reports yet"
-                description={researchData?.message ?? 'Run predictions to populate research reports.'}
-              />
-            )}
+      <div className="research-grid">
+        <div className="research-col">
+          <div className="card">
+            <CardTitle icon="fa-satellite-dish" tag={<span className="muted">Avg 5D move</span>}>Sector Trends</CardTitle>
+            {sectors.slice(0, 5).map((item) => (
+              <div className="radar-row" key={item.sector}><span>{item.sector}</span><Bar tone="teal" value={(item.avgVol / maxSector) * 100} /><b>{item.avgVol.toFixed(2)}%</b></div>
+            ))}
+            {!sectors.length ? <Loading>Waiting for forecasts...</Loading> : null}
           </div>
-        </section>
-
-        <aside className="space-y-4">
-          <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-            <SectionHeader eyebrow="Performance" title="Model accuracy" />
-            <div className="mt-4">
-              <KeyValuePanel data={performance} />
-            </div>
-          </section>
-
-          <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-            <SectionHeader eyebrow="Symbol" title="Emotional futures" />
-            <form
-              className="mt-4 flex gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                setSubmittedSymbol(symbol.trim().toUpperCase())
-              }}
-            >
-              <label className="sr-only" htmlFor="research-symbol">
-                Stock symbol
-              </label>
-              <input
-                id="research-symbol"
-                className="h-10 min-w-0 flex-1 rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-300/50"
-                onChange={(event) => setSymbol(event.target.value)}
-                placeholder="RELIANCE, INFY..."
-                value={symbol}
-              />
-              <button className="rounded-md bg-cyan-300 px-3 text-sm font-medium text-slate-950" type="submit">
-                Load
+          <div className="card">
+            <CardTitle icon="fa-signal">Risk Regimes</CardTitle>
+            {REGIMES.map((regime) => (
+              <div className="radar-row" key={regime}><span>{regime}</span><Bar tone={regime === 'Low' ? 'green' : regime === 'Moderate' ? 'orange' : 'red'} value={mix[regime]} /><b>{mix[regime]}%</b></div>
+            ))}
+          </div>
+          <div className="card">
+            <CardTitle color="#f0c040" icon="fa-bolt">Live Alerts</CardTitle>
+            {elevated.length ? elevated.map((item) => (
+              <button className="alert-item alert-item--btn" key={item.symbol} onClick={() => setFocusSymbol(item.symbol)} type="button">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><div className="alert-dot alert-dot--red" /><span className="alert-title">High volatility: {item.symbol}</span></div>
+                <div className="alert-desc" style={{ paddingLeft: 16 }}>±{item.expVol.toFixed(1)}% expected over {item.horizon} days</div>
               </button>
+            )) : <div className="alert-empty">No elevated-volatility names right now.</div>}
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-diagram-project" tag={<SampleTag />}>Correlated Assets</CardTitle>
+            <div className="chip-row">{SAMPLE_CORRELATED.map((item) => <span className="chip" key={item.label}>{item.label} {item.pct > 0 ? '+' : ''}{item.pct}%</span>)}</div>
+          </div>
+        </div>
+
+        <div className="research-col">
+          <div className="card">
+            <div className="toolbar">
+              <CardTitle icon="fa-chart-line">{focusSymbol} · Price &amp; Probability Range</CardTitle>
+              <div className="pred-controls">
+                {FRAMES.map((item) => <button className={cx('pred-btn', frame === item.id && 'pred-btn--active')} key={item.id} onClick={() => setFrame(item.id)} type="button">{item.id}</button>)}
+              </div>
+            </div>
+            {data.history.loading ? <Loading>Loading price history...</Loading> : bars.length > 1 ? (
+              <>
+                <div className="chart-container" style={{ height: 280 }}><ChartCanvas build={chartBuild} label={`${focusSymbol} price history with forecast range`} /></div>
+                <p className="panel-note">Dashed lines are the stored 80% (P10-P90) and 90% (P5-P95) ranges for the next {row?.horizon ?? 5} trading days. {data.history.data?.data.stale ? 'Price history is cached.' : ''}</p>
+              </>
+            ) : <Loading>No price history for {focusSymbol} yet. Pick another stock.</Loading>}
+            <div className="range-summary">
+              <span>Risk <RegimeBadge regime={row?.regime} /></span>
+              <span>Vol percentile <b>{row ? `${Math.round(row.percentile)}th` : '--'}</b></span>
+              <span>80% range <b>{row ? formatRangePct(row.low80Pct, row.high80Pct) : '--'}</b></span>
+            </div>
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-timeline">Regime Shift Timeline</CardTitle>
+            {timeline.length ? (
+              <>
+                <div className="timeline" role="img" aria-label="Regime timeline">
+                  {timeline.map((segment, index) => (
+                    <div key={index} style={{ width: `${(segment.bars / timelineTotal) * 100}%`, background: SEGMENT_COLOR[segment.label] }} title={`${segment.label}: ${segment.bars} days`} />
+                  ))}
+                </div>
+                <div className="chip-row">{Object.entries(SEGMENT_COLOR).map(([label, color]) => <span className="chip" key={label}><i className="legend-dot" style={{ background: color }} />{label}</span>)}</div>
+              </>
+            ) : <Loading>Needs about 45 trading days of history.</Loading>}
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-memory" tag={<SampleTag detail="Recall rate has no backend source. Success rate uses the live scorecard once it has enough scored forecasts." />}>AI Market Memory</CardTitle>
+            <div className="stat-grid">
+              <div className="stat"><span className="stat-label">Recall Rate</span><strong className="stat-value">87.4%</strong></div>
+              <div className="stat"><span className="stat-label">Success Rate (80% range)</span><strong className="stat-value">{hitRate === undefined ? '81.2%' : formatRate(hitRate)}</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div className="research-col">
+          <div className="card">
+            <CardTitle icon="fa-sliders">Strategy Stance</CardTitle>
+            <div className="verdict"><span className="stat-label">Range-based stance</span><strong className="verdict-value">NEUTRAL</strong></div>
+            <div className="range-line"><span>Range width</span><span>{row ? `${Math.round(row.percentile)}th percentile` : '--'}</span></div>
+            <Bar tone="teal" value={row?.percentile ?? 0} />
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-atom">NEXUS Neural Layers</CardTitle>
+            <div className="stat-grid stat-grid--3">
+              <div className="stat"><span className="stat-label">Emotional</span><strong className="stat-value">{mood}</strong></div>
+              <div className="stat"><span className="stat-label">Confidence</span><strong className="stat-value">{row?.samples ? `${row.samples} samples` : 'n/a'}</strong></div>
+              <div className="stat"><span className="stat-label">Futures</span><strong className="stat-value">{row ? `${row.horizon}-day` : '--'}</strong></div>
+            </div>
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-terminal" tag={<span className="muted">Rule-based</span>}>AI Console</CardTitle>
+            <form className="console" onSubmit={ask}>
+              <input aria-label="Ask about the selected stock" onChange={(event) => setPrompt(event.target.value)} placeholder={`Analyse ${focusSymbol} volatility...`} value={prompt} />
+              <button aria-label="Send" className="btn btn--primary btn--sm" type="submit"><i aria-hidden="true" className="fa-solid fa-paper-plane" /></button>
             </form>
-          </section>
-        </aside>
+            {answers.map((item, index) => (
+              <div className="console-answer" key={index}><b>{item.question}</b><p>{item.answer}</p></div>
+            ))}
+          </div>
+          <div className="card">
+            <CardTitle icon="fa-newspaper">{focusSymbol} News</CardTitle>
+            {data.news.loading ? <Loading>Loading headlines...</Loading> : articles.length ? articles.slice(0, 5).map((article, index) => {
+              const url = articleUrl(article)
+              return (
+                <div className="mini-news-item" key={index}>
+                  {url ? <a href={url} rel="noreferrer noopener" target="_blank">{article.title}</a> : <span>{article.title}</span>}
+                  <small>{articleSource(article)} {ageLabel(article)}</small>
+                </div>
+              )
+            }) : <Loading>No headlines for {focusSymbol} in the feed right now.</Loading>}
+          </div>
+        </div>
       </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-3">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5 xl:col-span-2">
-          <SectionHeader action={research.loading ? undefined : <DataStatus detail="Generated from the published volatility forecasts and scorecard. It describes how large moves may be, not their direction." status={researchStatus} />} eyebrow="Insights" title="Insight stream" />
-          <div className="mt-4 grid gap-3 md:grid-cols-2">
-            {insights.length ? (
-              insights.map((insight, index) => <InsightCard insight={insight} key={`${insight.insight}-${index}`} />)
-            ) : (
-              <StatePanel title="No insights yet" description="Insights appear after prediction history is available." />
-            )}
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Stats" title="Live system" />
-          <div className="mt-4">
-            <KeyValuePanel data={liveStats} />
-          </div>
-        </section>
-      </div>
-
-      <div className="mt-5 grid gap-4 xl:grid-cols-2">
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Emotion" title={submittedSymbol ? `${submittedSymbol} state` : 'Symbol state'} />
-          <div className="mt-4">
-            {!submittedSymbol ? (
-              <StatePanel title="No symbol selected" description="Enter a symbol to load emotional state." />
-            ) : emotional.loading ? (
-              <StatePanel title="Loading emotion" description={`Analyzing ${submittedSymbol}.`} />
-            ) : emotional.error ? (
-              <StatePanel title="Emotion unavailable" description={emotional.error} />
-            ) : (
-              <KeyValuePanel data={asRecord(asRecord(emotional.data).emotional_state)} limit={10} />
-            )}
-          </div>
-        </section>
-
-        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-5">
-          <SectionHeader eyebrow="Futures" title={submittedSymbol ? `${submittedSymbol} worlds` : 'Future worlds'} />
-          <div className="mt-4">
-            {!submittedSymbol ? (
-              <StatePanel title="No symbol selected" description="Enter a symbol to generate future scenarios." />
-            ) : futures.loading ? (
-              <StatePanel title="Loading futures" description={`Generating worlds for ${submittedSymbol}.`} />
-            ) : futures.error ? (
-              <StatePanel title="Futures unavailable" description={futures.error} />
-            ) : (
-              <FuturesPanel data={futures.data ?? null} />
-            )}
-          </div>
-        </section>
-      </div>
-    </div>
+    </>
   )
 }

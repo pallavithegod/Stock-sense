@@ -9,12 +9,8 @@ import '@fontsource/inter/700.css'
 import '@fontsource/jetbrains-mono/400.css'
 import '@fontsource/jetbrains-mono/500.css'
 import '@fontsource/jetbrains-mono/600.css'
-import './index.css'
-// Legacy NEXUS AI Quantum look. index.css imports the original stylesheet into a cascade layer;
-// the cockpit and research-desk sheets (scoped) and the React glue load unlayered on top.
-import './legacy/cockpit.css'
-import './legacy/research.css'
-import './legacy/bridge.css'
+import './styles/nexus.css'
+import './styles/pages.css'
 import App from './App.tsx'
 
 createRoot(document.getElementById('root')!).render(

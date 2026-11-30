@@ -1,313 +1,380 @@
-import { useMemo } from 'react'
-import { DataStatus } from '../components/DataStatus'
-import { IconButton } from '../components/IconButton'
-import { MetricCard } from '../components/MetricCard'
-import { SectionHeader } from '../components/SectionHeader'
-import { StatePanel } from '../components/StatePanel'
-import { useDashboardQuery, useForecastsQuery, usePredictionsQuery, useScorecardQuery } from '../query/sharedQueries'
-import { normalizeDashboard } from '../utils/dashboardAdapter'
-import { statusFromProvenance } from '../utils/dataStatus'
+import { useCallback, useMemo, useState } from 'react'
+import { ChartCanvas } from '../components/ChartCanvas'
+import { CardTitle, LiveTag, RegimeBadge, SampleTag } from '../components/ui'
+import { dominantRegime, histogram, median, regimeMix } from '../data/intel'
+import {
+  SAMPLE_BULLION,
+  SAMPLE_CRYPTO,
+  SAMPLE_FORECAST_VS_REALISED,
+  SAMPLE_FX,
+  SAMPLE_NEWS,
+  SAMPLE_RATES,
+  SAMPLE_SCENARIOS,
+} from '../data/samples'
+import { useIntel } from '../data/useIntel'
+import { useAuth } from '../auth/useAuth'
+import { useSelection } from '../state/SelectionContext'
 import { cx, formatNumber, formatPercent, formatRate } from '../utils/format'
-import { normalizePredictionRow } from '../utils/predictionAdapter'
-import { formatRangePct, riskCounts } from '../utils/rangeFormat'
-import type { DashboardMetric } from '../types/dashboard'
-import type { DataStatus as DataStatusValue } from '../types/provenance'
+import { ageLabel, articleSource, articleInsight, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
 
-function toneForChange(value?: number) {
-  if (value === undefined) return 'muted'
-  return value >= 0 ? 'positive' : 'negative'
-}
+const cls = (value: number) => (value >= 0 ? 'chg-g' : 'chg-r')
 
-function displayChange(value?: number) {
-  return value === undefined ? '--' : formatPercent(value)
+function heatCells(score: number) {
+  // Four cells: red, orange, yellow, green. The cell matching the score is lit.
+  const lit = score <= -0.5 ? 0 : score < 0 ? 1 : score < 0.5 ? 2 : 3
+  return ['red', 'orange', 'yellow', 'green'].map((tone, index) => (
+    <span className={`heat-cell heat-cell--${tone}`} key={tone} style={{ opacity: index === lit ? 1 : 0.25 }} />
+  ))
 }
 
 export function DashboardPage() {
-  const dashboardQuery = useDashboardQuery()
-  const predictionsQuery = usePredictionsQuery()
-  const forecastsQuery = useForecastsQuery()
-  const scorecardQuery = useScorecardQuery()
-  const { error, isStale, loading, refetch, refreshing } = dashboardQuery
+  const intel = useIntel()
+  const { user } = useAuth()
+  const { openAnalysis, watchlist } = useSelection()
+  const { rows, indices } = intel
+  const [predTab, setPredTab] = useState<'monthly' | 'weekly'>('monthly')
+  const [scenarioIds, setScenarioIds] = useState(SAMPLE_SCENARIOS.map((item) => item.id))
+  const [activeScenario, setActiveScenario] = useState(SAMPLE_SCENARIOS[0].id)
+  const [alertIndex, setAlertIndex] = useState(0)
 
-  const dashboard = normalizeDashboard(dashboardQuery.data?.data)
-  const marketStatus: DataStatusValue = dashboardQuery.data
-    ? statusFromProvenance(dashboardQuery.data.meta?.provenance)
-    : 'unavailable'
-  const featuredIndex = dashboard.indices[0]
-  const secondaryIndex = dashboard.indices[1]
+  const mix = useMemo(() => regimeMix(rows), [rows])
+  const medianVol = median(rows.map((row) => row.expVol))
+  const medianAnn = median(rows.map((row) => row.annVol))
+  const elevated = useMemo(() => rows.filter((row) => row.regime === 'Elevated').sort((a, b) => b.percentile - a.percentile), [rows])
+  const dominant = dominantRegime(rows)
+  const scoreboard = intel.scorecard.data?.data
+  const hitRate = scoreboard?.coverage?.observed_80
+  const bins = useMemo(() => histogram(rows.map((row) => row.expVol), 10), [rows])
+  const topStocks = useMemo(() => {
+    const watched = rows.filter((row) => watchlist.includes(row.symbol))
+    const rest = [...rows].sort((a, b) => b.expVol - a.expVol)
+    return [...watched, ...rest.filter((row) => !watched.includes(row))].slice(0, 6)
+  }, [rows, watchlist])
+  const articles = intel.news.data?.data.articles ?? []
+  const liveNews = articles.length > 0
+  const news = liveNews ? articles.slice(0, 4) : []
+  const scenario = SAMPLE_SCENARIOS.find((item) => item.id === activeScenario)
+  const scenarioList = SAMPLE_SCENARIOS.filter((item) => scenarioIds.includes(item.id))
+  const spotlight = elevated.length ? elevated[alertIndex % elevated.length] : undefined
+  const nifty = indices[0]
 
-  const rows = useMemo(
-    () => (predictionsQuery.data?.data.rows ?? []).map(normalizePredictionRow).filter((row) => row.forecast),
-    [predictionsQuery.data],
+  const gaugeBuild = useCallback(
+    () => ({
+      type: 'doughnut' as const,
+      data: {
+        labels: ['Low', 'Moderate', 'Elevated'],
+        datasets: [{ data: [mix.Low, mix.Moderate, mix.Elevated], backgroundColor: ['#4ade80', '#fb923c', '#f87171'], borderWidth: 0, circumference: 180, rotation: 270, cutout: '72%', hoverOffset: 4 }],
+      },
+      options: {
+        responsive: false,
+        plugins: { legend: { display: false }, tooltip: { enabled: true, callbacks: { label: (ctx: { label: string; parsed: number }) => ` ${ctx.label}: ${ctx.parsed}%` } } },
+        animation: { duration: 900 },
+      },
+    }),
+    [mix],
   )
-  const forecastStatus: DataStatusValue = predictionsQuery.data?.data.rows.length
-    ? statusFromProvenance(predictionsQuery.data.meta?.provenance)
-    : 'unavailable'
-  const radarRows = useMemo(
-    () => [...rows].sort((a, b) => (b.forecast?.expectedVolatilityPct ?? 0) - (a.forecast?.expectedVolatilityPct ?? 0)).slice(0, 6),
-    [rows],
+
+  const predBuild = useCallback(
+    (ctx: CanvasRenderingContext2D) => {
+      const d = SAMPLE_FORECAST_VS_REALISED[predTab]
+      const fillA = ctx.createLinearGradient(0, 0, 0, 220)
+      fillA.addColorStop(0, 'rgba(79,209,197,0.25)')
+      fillA.addColorStop(1, 'rgba(79,209,197,0)')
+      const fillB = ctx.createLinearGradient(0, 0, 0, 220)
+      fillB.addColorStop(0, 'rgba(167,139,250,0.18)')
+      fillB.addColorStop(1, 'rgba(167,139,250,0)')
+      const point = { pointRadius: 6, pointBorderColor: '#0d0d0f', pointBorderWidth: 2, pointHoverRadius: 9, tension: 0.42, fill: true }
+      return {
+        type: 'line' as const,
+        data: {
+          labels: d.labels,
+          datasets: [
+            { label: 'Forecast volatility', data: d.forecast, borderColor: '#4fd1c5', backgroundColor: fillA, borderWidth: 2.5, pointBackgroundColor: '#4fd1c5', order: 1, ...point },
+            { label: 'Realised volatility', data: d.realised, borderColor: '#a78bfa', backgroundColor: fillB, borderWidth: 2.2, borderDash: [6, 4], pointBackgroundColor: '#a78bfa', order: 2, ...point },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index' as const, intersect: false },
+          animation: { duration: 900 },
+          plugins: {
+            legend: { display: true, position: 'top' as const, align: 'end' as const, labels: { color: '#888890', font: { size: 11, weight: '600' as const }, boxWidth: 14, boxHeight: 5, padding: 16 } },
+            tooltip: { callbacks: { label: (c: { dataset: { label?: string }; parsed: { y: number | null } }) => ` ${c.dataset.label}: ${(c.parsed.y ?? 0).toFixed(2)}%` } },
+          },
+          scales: {
+            x: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#666670', font: { size: 11 } } },
+            y: { min: 1.2, max: 2.1, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#666670', font: { size: 11 }, callback: (v: string | number) => `${Number(v).toFixed(1)}%` } },
+          },
+        },
+      }
+    },
+    [predTab],
   )
-  const maxVol = Math.max(...radarRows.map((row) => row.forecast?.expectedVolatilityPct ?? 0), 0.0001)
-  const risk = riskCounts(rows)
 
-  const sampled = dashboard.signals.filter((signal) => signal.changePercent !== undefined)
-  const advancers = sampled.filter((signal) => (signal.changePercent ?? 0) > 0).length
-  const decliners = sampled.filter((signal) => (signal.changePercent ?? 0) < 0).length
-  const board = scorecardQuery.data?.data
-  const forecastList = forecastsQuery.data?.data
-
-  const metrics: DashboardMetric[] = [
-    dashboard.metrics[0],
-    {
-      label: 'Market breadth',
-      value: sampled.length ? `${advancers} up / ${decliners} down` : '--',
-      detail: sampled.length ? `Estimated from the ${sampled.length} stocks in the dashboard feed` : 'No priced stocks in the feed',
-    },
-    {
-      label: 'Forecasts published',
-      value: forecastList?.forecasts?.length ? formatNumber(forecastList.forecasts.length) : '--',
-      detail: forecastList?.as_of_date ? `5-day volatility, as of ${forecastList.as_of_date}` : forecastList?.reason ?? 'Not published yet',
-    },
-    {
-      label: '80% range hit rate',
-      value: board?.coverage ? formatRate(board.coverage.observed_80) : '--',
-      detail: board?.coverage
-        ? `Target 80%, from ${board.scored_forecasts} scored forecasts`
-        : `Needs ${board?.min_for_verdict ?? 60} scored forecasts (${board?.scored_forecasts ?? 0} so far)`,
-    },
-  ]
+  const miniBars = bins.length ? bins : []
+  const maxBin = Math.max(1, ...miniBars)
 
   return (
-    <div className="stocksense-dashboard-page">
-      <div className="dashboard-command-row">
-        <section className="command-panel command-panel-hero">
-          <div className="command-grid-bg" aria-hidden="true" />
-          <div className="panel-overline">Command center</div>
-          <div className="hero-command-content">
-            <div>
-              <h2>Market Dashboard</h2>
-              <p>
-                Index flow, calibrated volatility ranges, risk levels, alerts and news in one trading desk. Every
-                figure carries a status label so you can tell live data from estimates.
-              </p>
-            </div>
-            <IconButton disabled={refreshing} label="Refresh dashboard" onClick={refetch} tone="primary">
-              {refreshing ? 'Syncing' : 'Refresh'}
-            </IconButton>
+    <>
+      {/* ROW 1 */}
+      <div className="row-1">
+        <div className="card card--mkt-indices">
+          <div className="mkt-head">
+            <CardTitle icon="fa-earth-asia">Market Indices</CardTitle>
+            {intel.liveIndexCount > 0 ? <LiveTag detail={`${intel.liveIndexCount} of ${indices.length} indices are live. The rest are sample values.`} /> : <SampleTag detail="Index quotes are sample values until the dashboard feed returns them." />}
           </div>
-          <div className="command-status-strip">
-            <div>
-              <span>Market data</span>
-              <b>{loading || refreshing ? 'Syncing' : <DataStatus status={marketStatus} />}</b>
-            </div>
-            <div>
-              <span>Primary index</span>
-              <b>{featuredIndex?.name ?? '--'}</b>
-            </div>
-            <div>
-              <span>Last update</span>
-              <b>{dashboard.lastUpdate ?? '--'}</b>
-            </div>
-          </div>
-        </section>
-        <section className="command-panel market-pulse-panel">
-          <SectionHeader action={<DataStatus status={marketStatus} />} eyebrow="NSE/BSE" title="Market pulse" />
-          <div className="pulse-score">
-            <span>{featuredIndex ? formatNumber(featuredIndex.price) : '--'}</span>
-            <b className={toneForChange(featuredIndex?.changePercent)}>{displayChange(featuredIndex?.changePercent)}</b>
-          </div>
-          <div className="pulse-secondary">
-            <span>{secondaryIndex?.name ?? 'Second index'}</span>
-            <b className={toneForChange(secondaryIndex?.changePercent)}>{displayChange(secondaryIndex?.changePercent)}</b>
-          </div>
-        </section>
-      </div>
-
-      {error ? (
-        <div className="stocksense-alert-panel" role="alert">
-          Market data is not reachable yet: {error}.{' '}
-          {isStale ? 'Showing the last successful snapshot.' : 'Start the backend, then refresh this page.'}
-        </div>
-      ) : null}
-
-      <div className="stocksense-metrics-grid">
-        {metrics.map((metric) => (
-          <MetricCard key={metric.label} metric={metric} />
-        ))}
-      </div>
-
-      <div className="dashboard-grid-main">
-        <section className="command-panel market-board-panel">
-          <SectionHeader action={<DataStatus status={marketStatus} />} eyebrow="Market" title="Indices board" />
-          <div className="index-tile-grid">
-            {dashboard.indices.length ? (
-              dashboard.indices.slice(0, 4).map((index) => (
-                <div className="index-tile" key={`${index.name}-${index.symbol ?? ''}`}>
-                  <div>
-                    <strong>{index.name}</strong>
-                    <span>{index.symbol ?? 'INDEX'}</span>
-                  </div>
-                  <b>{formatNumber(index.price)}</b>
-                  <em className={toneForChange(index.changePercent)}>{displayChange(index.changePercent)}</em>
-                </div>
-              ))
-            ) : (
-              <StatePanel
-                description={loading || refreshing ? 'Loading index data.' : 'No index data available yet.'}
-                title="No indices"
-              />
-            )}
-          </div>
-          <div className="stocksense-table-wrap">
-            <table>
-              <caption className="sr-only">Market index prices and percentage change</caption>
-              <thead>
-                <tr>
-                  <th>Index</th>
-                  <th>Price</th>
-                  <th>Change</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dashboard.indices.length ? (
-                  dashboard.indices.map((index) => (
-                    <tr key={`${index.name}-${index.symbol ?? ''}`}>
-                      <td>
-                        <div className="table-primary">{index.name}</div>
-                        <div className="table-secondary">{index.symbol}</div>
-                      </td>
-                      <td className="numeric">{formatNumber(index.price)}</td>
-                      <td className={cx('numeric', toneForChange(index.changePercent))}>{displayChange(index.changePercent)}</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td className="empty-cell" colSpan={3}>
-                      {loading || refreshing ? 'Loading index data...' : 'No index data available yet.'}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="command-panel signal-radar-panel">
-          <SectionHeader action={<DataStatus detail="Volatility forecast from stored daily prices. It estimates size of moves, not direction." status={forecastStatus} />} eyebrow="Forecasts" title="Volatility radar" />
-          <div className="radar-stage" aria-hidden="true">
-            <div className="radar-ring ring-one" />
-            <div className="radar-ring ring-two" />
-            <div className="radar-sweep" />
-            {radarRows.map((row, index) => {
-              const share = (row.forecast?.expectedVolatilityPct ?? 0) / maxVol
-              const angle = (index / radarRows.length) * Math.PI * 2
-              return (
-                <span
-                  className="radar-dot"
-                  key={row.symbol}
-                  style={{
-                    left: `${50 + Math.cos(angle) * (14 + share * 30)}%`,
-                    top: `${50 + Math.sin(angle) * (14 + share * 30)}%`,
-                  }}
-                />
-              )
-            })}
-          </div>
-          <p className="panel-note">Dots sit farther from the centre the larger the expected 5-day move. They show size, not direction.</p>
-          <div className="opportunity-list">
-            {radarRows.length ? (
-              radarRows.map((row) => (
-                <div className="opportunity-row" key={row.symbol}>
-                  <div>
-                    <strong>{row.symbol}</strong>
-                    <span>{row.risk ?? 'Risk n/a'}</span>
-                  </div>
-                  <div>
-                    <b>±{formatNumber(row.forecast?.expectedVolatilityPct)}%</b>
-                    <em className="muted">5-day</em>
-                  </div>
-                  <small>80%: {formatRangePct(row.forecast?.lowPct, row.forecast?.highPct)}</small>
-                </div>
-              ))
-            ) : (
-              <StatePanel
-                description={
-                  predictionsQuery.loading
-                    ? 'Forecasts are loading.'
-                    : predictionsQuery.data?.data.reason ?? 'No volatility forecasts are published yet.'
-                }
-                title="No forecasts"
-              />
-            )}
-          </div>
-        </section>
-      </div>
-
-      <div className="dashboard-grid-secondary">
-        <section className="command-panel ai-allocation-panel">
-          <SectionHeader
-            action={<DataStatus detail="Counted from the published forecasts. Low, Moderate and Elevated are terciles of forecast volatility among the tracked stocks." status={forecastStatus} />}
-            eyebrow="Risk"
-            title="Risk mix"
-          />
-          {rows.length ? (
-            <div className="risk-mix">
-              {(['Low', 'Moderate', 'Elevated'] as const).map((level) => (
-                <div className="risk-mix-row" key={level}>
-                  <span>{level}</span>
-                  <div aria-hidden="true" className="risk-mix-bar">
-                    <i className={`risk-${level.toLowerCase()}`} style={{ width: `${(risk[level] / rows.length) * 100}%` }} />
-                  </div>
-                  <b>{risk[level]}</b>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <StatePanel description="Risk levels appear once forecasts are published." title="No risk data" />
-          )}
-        </section>
-        <section className="command-panel">
-          <SectionHeader eyebrow="Alerts" title="Dashboard alerts" />
-          <div className="stack-list">
-            {dashboard.alerts.length ? (
-              dashboard.alerts.map((alert) => (
-                <div className="stack-item" key={alert.title}>
-                  <div className="stack-item-title">{alert.title}</div>
-                  <p>{alert.detail ?? alert.symbol}</p>
-                </div>
-              ))
-            ) : (
-              <StatePanel
-                description="The dashboard feed reported no alerts. Alert rules are not available yet; see the Alerts page."
-                title="No alerts reported"
-              />
-            )}
-          </div>
-        </section>
-        <section className="command-panel">
-          <SectionHeader action={<DataStatus status={marketStatus} />} eyebrow="Stocks" title="Stocks snapshot" />
-          <div className="stack-list">
-            {sampled.length ? (
-              sampled.map((stock) => (
-                <div className="stack-item" key={stock.symbol}>
-                  <div className="stack-item-title">
-                    {stock.symbol} <span className={toneForChange(stock.changePercent)}>{displayChange(stock.changePercent)}</span>
-                  </div>
-                  <p>Price {formatNumber(stock.price)}</p>
-                </div>
-              ))
-            ) : (
-              <StatePanel description="No priced stocks came with the dashboard feed. Headlines are on the News page." title="No snapshot" />
-            )}
-            {dashboard.news.map((item) => (
-              <div className="stack-item" key={item.title}>
-                <div className="stack-item-title">{item.title}</div>
-                <p>{item.detail}</p>
+          <div className="mkt-indices-grid">
+            {indices.map((slot) => (
+              <div className={cx('mkt-index-item', slot.sample && 'mkt-index-item--sample')} key={slot.key} title={slot.sample ? 'Sample value' : 'Live'}>
+                <span>{slot.label}{slot.sample ? ' *' : ''}</span>
+                <strong>{formatNumber(slot.value)}</strong>
+                <em className={slot.pct >= 0 ? 'pos-badge' : 'neg-badge'}>{formatPercent(slot.pct)}</em>
               </div>
             ))}
           </div>
-        </section>
+        </div>
+
+        <div className="card card--welcome-portfolio">
+          <div className="wp-top">
+            <div className="wp-welcome">
+              <p className="welcome-greeting">{user ? `Welcome, ${user.email?.split('@')[0] ?? 'back'}` : 'Welcome to StockSense'}</p>
+              <h2 className="welcome-title">Market Risk <span className="accent-teal">Snapshot</span></h2>
+              <div className="market-meta-badges">
+                <span className="meta-badge"><i aria-hidden="true" className="fa-solid fa-calendar-day" style={{ fontSize: 9, marginRight: 3 }} />Horizon: {intel.horizon}-day</span>
+                <span className={cx('meta-badge', elevated.length > 0 && 'meta-badge--red')}>
+                  <i aria-hidden="true" className="fa-solid fa-triangle-exclamation" style={{ fontSize: 9, marginRight: 3 }} />Elevated: {elevated.length}
+                </span>
+              </div>
+            </div>
+            <div className="gauge-section">
+              <div style={{ position: 'relative', width: 200, height: 110, flexShrink: 0 }}>
+                <ChartCanvas build={gaugeBuild} height={110} label="Volatility regime mix" width={200} />
+                <div className="gauge-overlay">
+                  <div className="gauge-big-val">Low <span>{mix.Low}</span>%</div>
+                  <div className="gauge-sub-val">Moderate {mix.Moderate}%</div>
+                </div>
+              </div>
+              <div className="gauge-labels">
+                <div className="gauge-item"><span className="gauge-label">Low</span><span className="gauge-val gauge-val--green">{mix.Low}%</span></div>
+                <div className="gauge-item"><span className="gauge-label">Moderate</span><span className="gauge-val gauge-val--orange">{mix.Moderate}%</span></div>
+                <div className="gauge-item"><span className="gauge-label">Elevated</span><span className="gauge-val gauge-val--red">{mix.Elevated}%</span></div>
+              </div>
+            </div>
+          </div>
+          <div className="wp-portfolio">
+            <div className="wp-port-item"><span>Stocks Tracked</span><strong>{rows.length || '--'}</strong></div>
+            <div className="wp-port-item">
+              <span>Median {intel.horizon}D Move</span>
+              <div><b>{medianVol === undefined ? '--' : `${medianVol.toFixed(2)}%`}</b><em>{dominant ?? '--'} regime</em></div>
+            </div>
+            <div className="wp-port-item no-border">
+              <span>Median Annualised Vol</span>
+              <div><b className="red-val">{medianAnn === undefined ? '--' : `${medianAnn.toFixed(1)}%`}</b><em>{intel.asOf ?? '--'}</em></div>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+
+      {/* ROW 2 */}
+      <div className="row-2">
+        <div className="card card--prediction">
+          <div className="prediction-header">
+            <CardTitle icon="fa-chart-area" tag={<SampleTag detail="Needs scored forecast history. The scorecard has too few scored forecasts so far." />}>Forecast vs Reality</CardTitle>
+            <div className="pred-controls">
+              <button className={cx('pred-btn', predTab === 'monthly' && 'pred-btn--active')} onClick={() => setPredTab('monthly')} type="button">Monthly</button>
+              <button className={cx('pred-btn', predTab === 'weekly' && 'pred-btn--active')} onClick={() => setPredTab('weekly')} type="button">Weekly</button>
+            </div>
+          </div>
+          <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={predBuild} label="Forecast versus realised volatility" /></div>
+        </div>
+
+        <div className="card card--portfolio2">
+          <div className="p2-header">
+            <CardTitle icon="fa-signal">Signal Quality</CardTitle>
+            <span className="p2-stat">{scoreboard?.scored_forecasts !== undefined ? `${scoreboard.scored_forecasts} scored` : 'Scoring'}</span>
+          </div>
+          <div className="p2-section">
+            <div className="p2-row"><span className="p2-label">80% Range Hit Rate</span><span className="p2-val">{hitRate === undefined ? 'Pending' : formatRate(hitRate)}</span></div>
+            <div className="p2-tabs">
+              <span className="p2-tab p2-tab--active">D5</span>
+              <span className="p2-tab-label">Nominal 80%</span>
+              <div className="p2-tab-bars"><span className="bar-blue" /><span className="bar-blue" /><span className="bar-teal" /></div>
+            </div>
+          </div>
+          <div className="p2-divider" />
+          <div className="p2-section">
+            <div className="p2-row"><span className="p2-label">Vol Distribution</span></div>
+            <div className="p2-val-row">
+              <span className="p2-big-val">{medianVol === undefined ? '--' : `${medianVol.toFixed(2)}%`}</span>
+              <span className="p2-change-pos">median</span>
+              <div className="p2-mini-bars">
+                {miniBars.map((count, index) => <span key={index} style={{ height: `${Math.max(3, (count / maxBin) * 22)}px` }} />)}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ROW 3 */}
+      <div className="row-3">
+        <div className="card card--news">
+          <div className="news-header">
+            <CardTitle icon="fa-newspaper" tag={liveNews ? undefined : <SampleTag detail="Live news feed returned no articles." />}>News &amp; Event Impact</CardTitle>
+            <span className="news-dropdown">Latest Feed</span>
+          </div>
+          {liveNews
+            ? news.map((article, index) => {
+                const url = articleUrl(article)
+                const sentiment = sentimentOf(article)
+                return (
+                  <div className="news-item" key={`${article.title}-${index}`}>
+                    <div className="news-item-icon"><i aria-hidden="true" className="fa-solid fa-chart-line" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
+                    <div className="news-item-content">
+                      <div className="news-item-source">{url ? <a href={url} rel="noreferrer noopener" target="_blank">{article.title}</a> : article.title}</div>
+                      <div className="news-item-meta">
+                        <span className="news-sentiment-pos">Sentiment: {sentiment === 'unrated' ? 'Unrated' : sentiment[0].toUpperCase() + sentiment.slice(1)}</span>
+                        <div className="news-heat-bar">{heatCells(sentimentScore(article))}</div>
+                      </div>
+                      <div className="news-item-desc">{articleInsight(article) || 'Headline from the live market feed.'}</div>
+                      <div className="news-item-stats"><span className="news-stat">{articleSource(article)}</span><span className="news-age">{ageLabel(article)}</span></div>
+                    </div>
+                  </div>
+                )
+              })
+            : SAMPLE_NEWS.slice(0, 3).map((item) => (
+                <div className="news-item" key={item.title}>
+                  <div className="news-item-icon"><i aria-hidden="true" className="fa-solid fa-chart-line" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
+                  <div className="news-item-content">
+                    <div className="news-item-source">{item.title}</div>
+                    <div className="news-item-meta"><span className="news-sentiment-pos">Sentiment: {item.sentiment}</span><div className="news-heat-bar">{heatCells(item.score)}</div></div>
+                    <div className="news-item-desc">{item.why}</div>
+                    <div className="news-item-stats"><span className="news-stat">{item.sector}</span></div>
+                  </div>
+                </div>
+              ))}
+        </div>
+
+        <div className="card card--alerts">
+          <div className="alerts-header alerts-hd">
+            <CardTitle color="#f0c040" icon="fa-bolt">Risk Alerts</CardTitle>
+            <span className="alerts-count">{elevated.length} Active</span>
+          </div>
+          {elevated.length ? (
+            elevated.slice(0, 4).map((row) => (
+              <button className="alert-item alert-item--btn" key={row.symbol} onClick={() => openAnalysis(row.symbol)} type="button">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+                  <div className="alert-dot alert-dot--red" />
+                  <span className="alert-title">{row.symbol}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 10.5, fontWeight: 600, color: 'var(--red)' }}>±{row.expVol.toFixed(1)}%</span>
+                </div>
+                <div className="alert-desc" style={{ paddingLeft: 16 }}>Expected {row.horizon}-day move is in the top quartile ({Math.round(row.percentile)}th percentile).</div>
+              </button>
+            ))
+          ) : (
+            <div className="alert-empty">No elevated-volatility names right now.</div>
+          )}
+        </div>
+
+        <div className="card card--scenario">
+          <div className="scenario-header">
+            <CardTitle color="#fb923c" icon="fa-flask" tag={<SampleTag detail="Multipliers are illustrative assumptions, not model output." />}>Scenario Lab</CardTitle>
+          </div>
+          <p className="scenario-desc">Stress the live median {intel.horizon}-day move under a macro shock.</p>
+          {scenarioList.map((item) => (
+            <div className={cx('scenario-item', activeScenario === item.id && 'scenario-item--active')} key={item.id}>
+              <div className="scenario-bar-icon"><i aria-hidden="true" className={`fa-solid ${item.icon}`} style={{ fontSize: 10, color: item.color }} /></div>
+              <span className="scenario-name">{item.name}</span>
+              <div className="scenario-actions">
+                <button aria-label={`Run ${item.name}`} className="sa-btn sa-btn--green" onClick={() => setActiveScenario(item.id)} type="button">▶</button>
+                <button aria-label={`Remove ${item.name}`} className="sa-btn sa-btn--red-hover" onClick={() => setScenarioIds((ids) => ids.filter((id) => id !== item.id))} type="button">✕</button>
+              </div>
+            </div>
+          ))}
+          {scenario && medianVol !== undefined && scenarioIds.includes(scenario.id) ? (
+            <p className="scenario-result">{scenario.name}: median move {medianVol.toFixed(2)}% → ±{(medianVol * scenario.multiplier).toFixed(2)}% (×{scenario.multiplier})</p>
+          ) : null}
+        </div>
+      </div>
+
+      {/* ROW 4 */}
+      <div className="row-4">
+        <div className="card card--stocks">
+          <CardTitle icon="fa-indian-rupee-sign">Top Stocks</CardTitle>
+          <table className="data-table">
+            <thead><tr><th>Symbol</th><th>Price</th><th>Risk</th></tr></thead>
+            <tbody>
+              {topStocks.length ? topStocks.map((row) => (
+                <tr className="row-click" key={row.symbol} onClick={() => openAnalysis(row.symbol)}>
+                  <td className="sym sym-t">{row.symbol}</td>
+                  <td className="price-cell">₹{formatNumber(row.price)}</td>
+                  <td><RegimeBadge regime={row.regime} /></td>
+                </tr>
+              )) : <tr><td colSpan={3} className="table-note">{intel.forecasts.loading ? 'Loading forecasts...' : 'Forecasts publish after market close.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="card card--fx">
+          <CardTitle icon="fa-dollar-sign" tag={<SampleTag />}>Top FX Pairs</CardTitle>
+          <table className="data-table">
+            <thead><tr><th>Pair</th><th>Move</th><th>Bias</th></tr></thead>
+            <tbody>{SAMPLE_FX.map((row) => (
+              <tr key={row.pair}><td className="sym sym-t">{row.pair}</td><td className={cls(row.move)}>{formatPercent(row.move)}</td><td><span className={cx('sbadge', row.move > 0.05 ? 'sbadge-b' : row.move < -0.05 ? 'sbadge-s' : 'sbadge-h')}>{row.note.toUpperCase()}</span></td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+
+        <div className="card card--bullion">
+          <CardTitle color="#f0c040" icon="fa-coins" tag={<SampleTag />}>Bullion &amp; Commodities</CardTitle>
+          <table className="data-table">
+            <thead><tr><th>Asset</th><th>Price</th><th>Move %</th></tr></thead>
+            <tbody>{SAMPLE_BULLION.map((row) => (
+              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span></td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+
+        <div className="card card--rates">
+          <CardTitle color="#a78bfa" icon="fa-building-columns" tag={<SampleTag />}>Interest Rates</CardTitle>
+          <table className="data-table">
+            <thead><tr><th>Central Bank</th><th>Rate</th><th>Trend</th></tr></thead>
+            <tbody>{SAMPLE_RATES.map((row) => (
+              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">{row.rate.toFixed(2)}%</td><td><span className={row.trend === 'Cut' ? 'chg-g' : row.trend === 'Hold' ? '' : 'chg-r'}>{row.trend}</span></td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+
+        <div className="card card--crypto">
+          <CardTitle color="#f0c040" icon="fa-bitcoin-sign" tag={<SampleTag />}>Crypto Markets</CardTitle>
+          <table className="data-table">
+            <thead><tr><th>Asset</th><th>Price</th><th>24h %</th></tr></thead>
+            <tbody>{SAMPLE_CRYPTO.map((row) => (
+              <tr key={row.symbol}><td className="sym sym-t">{row.symbol}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span></td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+
+        <div className="card card--scenarioticker">
+          <div className="ticker-row">
+            <div className="ticker-icon"><i aria-hidden="true" className="fa-solid fa-atom" style={{ fontSize: 20, color: '#f0c040' }} /></div>
+            <div className="ticker-data">
+              <div className="ticker-price">{formatNumber(nifty.value)} <span className={nifty.pct >= 0 ? 'ticker-change-pos' : 'ticker-change-neg'}>{formatPercent(nifty.pct)}</span></div>
+              <div className="ticker-label">{nifty.label} · Updated: <span className="ticker-time">{intel.asOf ?? '--'}</span></div>
+            </div>
+          </div>
+          <div className="ticker-footer">
+            <div className="ticker-footer-icon"><i aria-hidden="true" className="fa-solid fa-flask" style={{ fontSize: 11, color: '#fb923c' }} /></div>
+            <span className="ticker-footer-text">{spotlight ? spotlight.symbol : 'Watchlist'}</span>
+            <span className="ticker-footer-sub">{spotlight ? `High-volatility name, ±${spotlight.expVol.toFixed(1)}% expected.` : 'No elevated names to flag.'}</span>
+            <div className="ticker-footer-btns">
+              <button aria-label="Previous alert" className="tfb" disabled={elevated.length < 2} onClick={() => setAlertIndex((i) => (i - 1 + elevated.length) % Math.max(1, elevated.length))} type="button"><i aria-hidden="true" className="fa-solid fa-backward-step" style={{ fontSize: 8 }} /></button>
+              <button aria-label="Open analysis" className="tfb" disabled={!spotlight} onClick={() => spotlight && openAnalysis(spotlight.symbol)} type="button"><i aria-hidden="true" className="fa-solid fa-play" style={{ fontSize: 8 }} /></button>
+              <button aria-label="Next alert" className="tfb" disabled={elevated.length < 2} onClick={() => setAlertIndex((i) => (i + 1) % Math.max(1, elevated.length))} type="button"><i aria-hidden="true" className="fa-solid fa-forward-step" style={{ fontSize: 8 }} /></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
   )
 }

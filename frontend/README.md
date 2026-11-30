@@ -1,7 +1,7 @@
 # StockSense Frontend
 
 The StockSense frontend is a React and Vite trading workspace for market
-dashboards, stock search, portfolios, predictions, news, and research. It uses
+a public market dashboard, volatility forecasts, news, research, and an authenticated portfolio. The visual design follows the Nexus AI reference in old-reference/final-design-ref/. It uses
 typed API modules, a lightweight query layer, accessible form/table patterns,
 and browser smoke tests for core workflows.
 
@@ -54,9 +54,12 @@ npm run test:e2e
 ```text
 src/
   api/          endpoint modules and HTTP access
-  components/   shared UI primitives
-  layouts/      StockSense application shell
-  pages/        feature pages and presentation sections
+  components/   shared UI primitives, charts, Stock Analysis modal
+  data/         market-data hooks, pure forecast helpers, sample data (see FRONTEND_BACKEND_GAPS.md)
+  layouts/      Nexus shell (sidebar, top bar)
+  pages/        Dashboard, Analytics, Predictions, Portfolio, Alerts, News, Research
+  state/        selected stock, analysis modal and watchlist
+  styles/       nexus.css (design tokens and dashboard) and pages.css (shared primitives)
   query/        request cache, retries, cancellation, invalidation
   router/       URL routing helpers
   schemas/      runtime response validation
