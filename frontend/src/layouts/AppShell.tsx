@@ -14,6 +14,8 @@ import type { AppPage } from '../types/navigation'
 import { useSelection } from '../state/SelectionContext'
 import { formatNumber, formatPercent, formatRate } from '../utils/format'
 import { marketSession } from '../utils/marketClock'
+import { Avatar } from '../components/Avatar'
+import { displayName } from '../state/profile'
 
 const NAV_ICONS: Record<AppPage, string> = {
   dashboard: 'fa-gauge-high',
@@ -23,6 +25,7 @@ const NAV_ICONS: Record<AppPage, string> = {
   alerts: 'fa-bolt',
   news: 'fa-newspaper',
   research: 'fa-flask',
+  settings: 'fa-gear',
 }
 
 function useClock() {
@@ -78,8 +81,7 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
     }
   }
 
-  const initials = (user?.email ?? 'Guest').slice(0, 2).toUpperCase()
-  const navItems = appRoutes.map((route) => (
+  const navItems = appRoutes.filter((route) => route.nav !== false).map((route) => (
     <a
       aria-current={activePage === route.id ? 'page' : undefined}
       className={activePage === route.id ? 'sb-nav-item sb-nav-item--active' : 'sb-nav-item'}
@@ -240,9 +242,23 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
               <span className="tb-notif-text">{elevated ? `${elevated} Elevated` : 'No Alerts'}</span>
             </button>
             <div className="tb-date-chip">{clock}</div>
-            <button aria-label={user ? 'Sign out' : 'Sign in'} className="tb-avatar" onClick={() => void handleAuth()} title={user?.email ?? 'Sign in'} type="button">
-              {initials}
-            </button>
+            {user ? (
+              <div className="profile-menu">
+                <button aria-haspopup="menu" aria-label="Profile menu" className="tb-avatar" onClick={() => onPageChange('settings')} type="button">
+                  <Avatar size={28} user={user} />
+                </button>
+                <div className="profile-pop" role="menu">
+                  <div className="profile-pop-head">
+                    <Avatar size={40} user={user} />
+                    <div><strong>{displayName(user)}</strong><span>{user.email}</span></div>
+                  </div>
+                  <button className="profile-pop-item" onClick={() => onPageChange('settings')} role="menuitem" type="button"><i aria-hidden="true" className="fa-solid fa-gear" /> Settings</button>
+                  <button className="profile-pop-item profile-pop-item--danger" onClick={() => void handleAuth()} role="menuitem" type="button"><i aria-hidden="true" className="fa-solid fa-right-from-bracket" /> Sign out</button>
+                </div>
+              </div>
+            ) : (
+              <button aria-label="Sign in" className="tb-signin" onClick={() => void handleAuth()} type="button"><i aria-hidden="true" className="fa-solid fa-right-to-bracket" /> Sign in</button>
+            )}
           </div>
         </header>
         <nav aria-label="Primary mobile" className="mobile-nav">

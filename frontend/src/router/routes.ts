@@ -4,6 +4,8 @@ export type AppRoute = {
   id: AppPage
   label: string
   path: string
+  /** False keeps the route out of the sidebar navigation (reached from the profile menu). */
+  nav?: boolean
 }
 
 export const appRoutes: AppRoute[] = [
@@ -15,6 +17,7 @@ export const appRoutes: AppRoute[] = [
   { id: 'alerts', label: 'Alerts', path: '/alerts' },
   { id: 'news', label: 'News', path: '/news' },
   { id: 'research', label: 'Research AI', path: '/research' },
+  { id: 'settings', label: 'Settings', path: '/settings', nav: false },
 ]
 
 const routeByPath = new Map(appRoutes.map((route) => [route.path, route]))

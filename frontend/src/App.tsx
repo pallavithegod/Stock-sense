@@ -8,6 +8,7 @@ import { NewsPage } from './pages/NewsPage'
 import { PortfolioPage } from './pages/PortfolioPage'
 import { PredictionsPage } from './pages/PredictionsPage'
 import { ResearchPage } from './pages/ResearchPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { AuthPage } from './auth/AuthPage'
 import { AuthProvider } from './auth/AuthProvider'
 import { useAuth } from './auth/useAuth'
@@ -37,6 +38,8 @@ function renderPage(page: AppPage) {
       return <NewsPage />
     case 'research':
       return <ResearchPage />
+    case 'settings':
+      return <SettingsPage />
     default:
       return <DashboardPage />
   }

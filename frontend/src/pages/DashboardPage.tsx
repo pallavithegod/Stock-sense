@@ -14,7 +14,7 @@ import {
 import { useIntel } from '../data/useIntel'
 import { useAuth } from '../auth/useAuth'
 import { useSelection } from '../state/SelectionContext'
-import { cx, formatNumber, formatPercent, formatRate } from '../utils/format'
+import { cx, deltaFromPercent, formatNumber, formatPercent, formatRate, formatSigned } from '../utils/format'
 import { ageLabel, articleSource, articleInsight, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
 
 const cls = (value: number) => (value >= 0 ? 'chg-g' : 'chg-r')
@@ -37,7 +37,10 @@ export function DashboardPage() {
   const [activeScenario, setActiveScenario] = useState(SAMPLE_SCENARIOS[0].id)
   const [alertIndex, setAlertIndex] = useState(0)
 
-  const mix = useMemo(() => regimeMix(rows), [rows])
+  const liveMix = useMemo(() => regimeMix(rows), [rows])
+  // Until forecasts load, draw a sample split so the half-circle is never empty.
+  const mixIsSample = rows.length === 0
+  const mix = useMemo(() => (mixIsSample ? { Low: 58, Moderate: 24, Elevated: 18 } : liveMix), [liveMix, mixIsSample])
   const medianVol = median(rows.map((row) => row.expVol))
   const medianAnn = median(rows.map((row) => row.annVol))
   const elevated = useMemo(() => rows.filter((row) => row.regime === 'Elevated').sort((a, b) => b.percentile - a.percentile), [rows])
@@ -50,6 +53,7 @@ export function DashboardPage() {
     const rest = [...rows].sort((a, b) => b.expVol - a.expVol)
     return [...watched, ...rest.filter((row) => !watched.includes(row))].slice(0, 6)
   }, [rows, watchlist])
+  const quotes = useMemo(() => new Map((intel.universe.data?.data ?? []).map((stock) => [stock.symbol, stock])), [intel.universe.data])
   const articles = intel.news.data?.data.articles ?? []
   const liveNews = articles.length > 0
   const news = liveNews ? articles.slice(0, 4) : []
@@ -129,7 +133,10 @@ export function DashboardPage() {
               <div className={cx('mkt-index-item', slot.sample && 'mkt-index-item--sample')} key={slot.key} title={slot.sample ? 'Sample value' : 'Live'}>
                 <span>{slot.label}{slot.sample ? ' *' : ''}</span>
                 <strong>{formatNumber(slot.value)}</strong>
-                <em className={slot.pct >= 0 ? 'pos-badge' : 'neg-badge'}>{formatPercent(slot.pct)}</em>
+                <em className={cx('idx-change', slot.pct >= 0 ? 'pos-badge' : 'neg-badge')}>
+                  <span className="idx-pts">{formatSigned(slot.pts)}</span>
+                  <span>{formatPercent(slot.pct)}</span>
+                </em>
               </div>
             ))}
           </div>
@@ -142,6 +149,7 @@ export function DashboardPage() {
               <h2 className="welcome-title">Market Risk <span className="accent-teal">Snapshot</span></h2>
               <div className="market-meta-badges">
                 <span className="meta-badge"><i aria-hidden="true" className="fa-solid fa-calendar-day" style={{ fontSize: 9, marginRight: 3 }} />Horizon: {intel.horizon}-day</span>
+                {mixIsSample ? <SampleTag detail="Regime split is a sample until forecasts load." /> : null}
                 <span className={cx('meta-badge', elevated.length > 0 && 'meta-badge--red')}>
                   <i aria-hidden="true" className="fa-solid fa-triangle-exclamation" style={{ fontSize: 9, marginRight: 3 }} />Elevated: {elevated.length}
                 </span>
@@ -227,11 +235,11 @@ export function DashboardPage() {
             ? news.map((article, index) => {
                 const url = articleUrl(article)
                 const sentiment = sentimentOf(article)
-                return (
-                  <div className="news-item" key={`${article.title}-${index}`}>
+                const body = (
+                  <>
                     <div className="news-item-icon"><i aria-hidden="true" className="fa-solid fa-chart-line" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
                     <div className="news-item-content">
-                      <div className="news-item-source">{url ? <a href={url} rel="noreferrer noopener" target="_blank">{article.title}</a> : article.title}</div>
+                      <div className="news-item-source">{article.title}{url ? <i aria-hidden="true" className="fa-solid fa-arrow-up-right-from-square news-ext" /> : null}</div>
                       <div className="news-item-meta">
                         <span className="news-sentiment-pos">Sentiment: {sentiment === 'unrated' ? 'Unrated' : sentiment[0].toUpperCase() + sentiment.slice(1)}</span>
                         <div className="news-heat-bar">{heatCells(sentimentScore(article))}</div>
@@ -239,7 +247,12 @@ export function DashboardPage() {
                       <div className="news-item-desc">{articleInsight(article) || 'Headline from the live market feed.'}</div>
                       <div className="news-item-stats"><span className="news-stat">{articleSource(article)}</span><span className="news-age">{ageLabel(article)}</span></div>
                     </div>
-                  </div>
+                  </>
+                )
+                return url ? (
+                  <a className="news-item news-item--link" href={url} key={`${article.title}-${index}`} rel="noreferrer noopener" target="_blank" title={`Open on ${articleSource(article)}`}>{body}</a>
+                ) : (
+                  <div className="news-item" key={`${article.title}-${index}`}>{body}</div>
                 )
               })
             : SAMPLE_NEWS.slice(0, 3).map((item) => (
@@ -286,8 +299,8 @@ export function DashboardPage() {
               <div className="scenario-bar-icon"><i aria-hidden="true" className={`fa-solid ${item.icon}`} style={{ fontSize: 10, color: item.color }} /></div>
               <span className="scenario-name">{item.name}</span>
               <div className="scenario-actions">
-                <button aria-label={`Run ${item.name}`} className="sa-btn sa-btn--green" onClick={() => setActiveScenario(item.id)} type="button">▶</button>
-                <button aria-label={`Remove ${item.name}`} className="sa-btn sa-btn--red-hover" onClick={() => setScenarioIds((ids) => ids.filter((id) => id !== item.id))} type="button">✕</button>
+                <button aria-label={`Run ${item.name}`} className="sa-btn sa-btn--green" onClick={() => setActiveScenario(item.id)} type="button"><i aria-hidden="true" className="fa-solid fa-play" /></button>
+                <button aria-label={`Remove ${item.name}`} className="sa-btn sa-btn--red-hover" onClick={() => setScenarioIds((ids) => ids.filter((id) => id !== item.id))} type="button"><i aria-hidden="true" className="fa-solid fa-xmark" /></button>
               </div>
             </div>
           ))}
@@ -304,13 +317,21 @@ export function DashboardPage() {
           <table className="data-table">
             <thead><tr><th>Symbol</th><th>Price</th><th>Risk</th></tr></thead>
             <tbody>
-              {topStocks.length ? topStocks.map((row) => (
-                <tr className="row-click" key={row.symbol} onClick={() => openAnalysis(row.symbol)}>
-                  <td className="sym sym-t">{row.symbol}</td>
-                  <td className="price-cell">₹{formatNumber(row.price)}</td>
-                  <td><RegimeBadge regime={row.regime} /></td>
-                </tr>
-              )) : <tr><td colSpan={3} className="table-note">{intel.forecasts.loading ? 'Loading forecasts...' : 'Forecasts publish after market close.'}</td></tr>}
+              {topStocks.length ? topStocks.map((row) => {
+                const quote = quotes.get(row.symbol)
+                const price = quote?.current_price ?? quote?.price ?? row.price
+                const pct = quote?.change_percent
+                return (
+                  <tr className="row-click" key={row.symbol} onClick={() => openAnalysis(row.symbol)}>
+                    <td className="sym sym-t">{row.symbol}</td>
+                    <td className="price-cell">
+                      ₹{formatNumber(price)}
+                      {pct !== undefined ? <div className={cx('sub-line', cls(pct))}>{formatSigned(deltaFromPercent(price, pct))} ({formatPercent(pct)})</div> : null}
+                    </td>
+                    <td><RegimeBadge regime={row.regime} /></td>
+                  </tr>
+                )
+              }) : <tr><td colSpan={3} className="table-note">{intel.forecasts.loading ? 'Loading forecasts...' : 'Forecasts publish after market close.'}</td></tr>}
             </tbody>
           </table>
         </div>
@@ -320,7 +341,7 @@ export function DashboardPage() {
           <table className="data-table">
             <thead><tr><th>Pair</th><th>Move</th><th>Bias</th></tr></thead>
             <tbody>{SAMPLE_FX.map((row) => (
-              <tr key={row.pair}><td className="sym sym-t">{row.pair}</td><td className={cls(row.move)}>{formatPercent(row.move)}</td><td><span className={cx('sbadge', row.move > 0.05 ? 'sbadge-b' : row.move < -0.05 ? 'sbadge-s' : 'sbadge-h')}>{row.note.toUpperCase()}</span></td></tr>
+              <tr key={row.pair}><td className="sym sym-t">{row.pair}</td><td className={cls(row.move)}>{formatPercent(row.move)}<div className="sub-line">{formatNumber(row.rate)} ({formatSigned(deltaFromPercent(row.rate, row.move))})</div></td><td><span className={cx('sbadge', row.move > 0.05 ? 'sbadge-b' : row.move < -0.05 ? 'sbadge-s' : 'sbadge-h')}>{row.note.toUpperCase()}</span></td></tr>
             ))}</tbody>
           </table>
         </div>
@@ -330,7 +351,7 @@ export function DashboardPage() {
           <table className="data-table">
             <thead><tr><th>Asset</th><th>Price</th><th>Move %</th></tr></thead>
             <tbody>{SAMPLE_BULLION.map((row) => (
-              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span></td></tr>
+              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span><div className="sub-line">{formatSigned(deltaFromPercent(row.price, row.move))}</div></td></tr>
             ))}</tbody>
           </table>
         </div>
@@ -350,7 +371,7 @@ export function DashboardPage() {
           <table className="data-table">
             <thead><tr><th>Asset</th><th>Price</th><th>24h %</th></tr></thead>
             <tbody>{SAMPLE_CRYPTO.map((row) => (
-              <tr key={row.symbol}><td className="sym sym-t">{row.symbol}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span></td></tr>
+              <tr key={row.symbol}><td className="sym sym-t">{row.symbol}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span><div className="sub-line">{formatSigned(deltaFromPercent(row.price, row.move))}</div></td></tr>
             ))}</tbody>
           </table>
         </div>

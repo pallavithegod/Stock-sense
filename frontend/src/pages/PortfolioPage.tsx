@@ -194,6 +194,7 @@ export function PortfolioPage() {
         expanded={expanded}
         loading={portfolio.loading}
         onExpand={setExpanded}
+        onRetry={() => invalidateQueries(['portfolio'])}
         onLots={(symbol) => setModal({ type: 'lots', symbol })}
         onSell={openSell}
         onView={openAnalysis}

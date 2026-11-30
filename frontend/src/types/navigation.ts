@@ -6,4 +6,5 @@ export type AppPage =
   | 'alerts'
   | 'news'
   | 'research'
+  | 'settings'
 

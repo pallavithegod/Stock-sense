@@ -15,11 +15,11 @@ export const SAMPLE_INDICES: SampleIndex[] = [
 ]
 
 export const SAMPLE_FX = [
-  { pair: 'USD/INR', move: 0.12, note: 'Firm' },
-  { pair: 'EUR/INR', move: -0.21, note: 'Soft' },
-  { pair: 'GBP/INR', move: 0.08, note: 'Firm' },
-  { pair: 'JPY/INR', move: -0.33, note: 'Soft' },
-  { pair: 'AED/INR', move: 0.02, note: 'Flat' },
+  { pair: 'USD/INR', rate: 83.42, move: 0.12, note: 'Firm' },
+  { pair: 'EUR/INR', rate: 90.86, move: -0.21, note: 'Soft' },
+  { pair: 'GBP/INR', rate: 108.1, move: 0.08, note: 'Firm' },
+  { pair: 'JPY/INR', rate: 0.55, move: -0.33, note: 'Soft' },
+  { pair: 'AED/INR', rate: 22.71, move: 0.02, note: 'Flat' },
 ]
 
 export const SAMPLE_BULLION = [

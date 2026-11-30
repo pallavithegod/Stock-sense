@@ -207,11 +207,12 @@ export function IntelligenceCards({ data }: { data: Record<string, unknown> | nu
 /* ───────── Holdings table + expanded detail ───────── */
 type SortKey = 'symbol' | 'value' | 'pnl' | 'percentile' | 'weight'
 
-export function HoldingsTable({ expanded, loading, onExpand, onLots, onSell, onView, positions, rows, total, error, children }: {
+export function HoldingsTable({ expanded, loading, onExpand, onRetry, onLots, onSell, onView, positions, rows, total, error, children }: {
   expanded: string
   loading: boolean
   error: string | null
   onExpand: (symbol: string) => void
+  onRetry: () => void
   onLots: (symbol: string) => void
   onSell: (position: PortfolioPosition) => void
   onView: (symbol: string) => void
@@ -240,7 +241,7 @@ export function HoldingsTable({ expanded, loading, onExpand, onLots, onSell, onV
   return (
     <div className="card">
       <CardTitle icon="fa-briefcase">Holdings</CardTitle>
-      {loading ? <Loading>Loading holdings...</Loading> : error ? <Empty>Could not load holdings: {error}</Empty> : positions.length ? (
+      {loading ? <Loading>Loading holdings...</Loading> : error ? <Empty>Could not load holdings. {error} <button className="btn btn--sm" onClick={onRetry} type="button">Retry</button></Empty> : positions.length ? (
         <div className="table-wrap">
           <table className="data-table data-table--wide">
             <caption className="sr-only">Open positions with value, profit and loss, risk and forecast range</caption>

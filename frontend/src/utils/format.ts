@@ -32,3 +32,15 @@ export function formatDate(value: unknown, fallback = '--') {
 export function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(' ')
 }
+
+/** Absolute change implied by a current value and its percent change: price - price / (1 + pct/100). */
+export function deltaFromPercent(value: number, pct: number): number {
+  return value - value / (1 + pct / 100)
+}
+
+/** "+148.20" or "-12.00": a signed amount with fixed decimals. */
+export function formatSigned(value: unknown, digits = 2, fallback = '--') {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return `${num >= 0 ? '+' : '-'}${new Intl.NumberFormat('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(Math.abs(num))}`
+}

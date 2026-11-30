@@ -58,6 +58,10 @@ async function requestEnvelope<T>(
         cause: error,
       })
     }
+    if (error instanceof TypeError) {
+      // fetch() rejects with a bare TypeError when the server is unreachable, asleep, or blocked by CORS.
+      throw new Error('Cannot reach the StockSense server. It may be waking up (the free server sleeps when idle) or offline. Try again in a moment.', { cause: error })
+    }
     throw error
   } finally {
     options.signal?.removeEventListener('abort', abortFromCaller)

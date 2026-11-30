@@ -14,16 +14,21 @@ function NewsCard({ article, sample }: { article: NewsArticle; sample?: boolean 
   const sentiment = sentimentOf(article)
   const score = sentimentScore(article)
   const insight = articleInsight(article)
-  return (
-    <article className="news-card">
+  const body = (
+    <>
       <div className="news-card-top"><span>{articleSource(article)}</span><span>{sample ? 'Sample' : ageLabel(article)}</span></div>
-      <h4>{url ? <a href={url} rel="noreferrer noopener" target="_blank">{article.title}</a> : article.title}</h4>
+      <h4>{article.title}{url ? <i aria-hidden="true" className="fa-solid fa-arrow-up-right-from-square news-ext" /> : null}</h4>
       <div className="news-card-sent">
         <span className={cx('sbadge', TONE[sentiment])}>{sentiment.toUpperCase()}</span>
         <Bar tone={score > 0 ? 'green' : score < 0 ? 'red' : 'yellow'} value={Math.abs(score) * 100 || 8} />
       </div>
       {insight ? <p className="news-card-why"><b>Why it matters:</b> {insight}</p> : null}
-    </article>
+    </>
+  )
+  return url ? (
+    <a className="news-card news-card--link" href={url} rel="noreferrer noopener" target="_blank">{body}</a>
+  ) : (
+    <article className="news-card">{body}</article>
   )
 }
 

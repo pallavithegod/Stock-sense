@@ -7,6 +7,7 @@ import { useQuery } from '../query/useQuery'
 import { normalizeDashboard } from '../utils/dashboardAdapter'
 import { buildIntelRows, matchIndex } from './intel'
 import type { DirectoryEntry } from './intel'
+import { deltaFromPercent } from '../utils/format'
 import { SAMPLE_INDICES } from './samples'
 
 export type IndexSlot = {
@@ -14,6 +15,8 @@ export type IndexSlot = {
   label: string
   value: number
   pct: number
+  /** Change in index points. */
+  pts: number
   /** True when the number is a sample, not a live quote. */
   sample: boolean
 }
@@ -41,11 +44,14 @@ export function useIntel() {
       SAMPLE_INDICES.map((slot) => {
         const live = matchIndex(normalized.indices, [slot.label, ...slot.aliases])
         const hasLive = live?.price !== undefined
+        const value = hasLive ? (live?.price as number) : slot.value
+        const pct = hasLive && live?.changePercent !== undefined ? live.changePercent : hasLive ? 0 : slot.pct
         return {
           key: slot.key,
           label: slot.label,
-          value: hasLive ? (live?.price as number) : slot.value,
-          pct: hasLive && live?.changePercent !== undefined ? live.changePercent : hasLive ? 0 : slot.pct,
+          value,
+          pct,
+          pts: hasLive && live?.change !== undefined ? live.change : deltaFromPercent(value, pct),
           sample: !hasLive,
         }
       }),

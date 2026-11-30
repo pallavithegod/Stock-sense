@@ -92,6 +92,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error
         setRecovery(false)
       },
+      async updateProfile({ fullName, phone }) {
+        if (!supabaseClient) throw new Error('Profile editing is not configured for this website.')
+        const { error } = await supabaseClient.auth.updateUser({ data: { full_name: fullName.trim(), phone: phone.trim() } })
+        if (error) throw error
+      },
       async signOut() {
         if (!supabaseClient) return
         const { error } = await supabaseClient.auth.signOut()
