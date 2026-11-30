@@ -93,8 +93,8 @@ export function AnalyticsPage() {
           interaction: { mode: 'index' as const, intersect: false },
           plugins: { legend: { display: false } },
           scales: {
-            x: { grid: { color: 'rgba(255,255,255,0.04)' } },
-            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { callback: (v: string | number) => formatNumber(Number(v)) } },
+            x: { grid: {} },
+            y: { grid: {}, ticks: { callback: (v: string | number) => formatNumber(Number(v)) } },
           },
         },
       }

@@ -94,8 +94,8 @@ export function PredictionsPage() {
         maintainAspectRatio: false,
         plugins: { legend: { display: true, position: 'top' as const, align: 'end' as const, labels: { boxWidth: 12, boxHeight: 5 } } },
         scales: {
-          x: { grid: { color: 'rgba(255,255,255,0.04)' } },
-          y: { min: 60, max: 100, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { callback: (v: string | number) => `${v}%` } },
+          x: { grid: {} },
+          y: { min: 60, max: 100, grid: {}, ticks: { callback: (v: string | number) => `${v}%` } },
           y1: { position: 'right' as const, grid: { display: false } },
         },
       },

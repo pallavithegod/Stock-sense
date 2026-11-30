@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { ChartCanvas } from '../components/ChartCanvas'
+import { cssVar } from '../data/charts'
 import { CardTitle, LiveTag, RegimeBadge, SampleTag } from '../components/ui'
 import { dominantRegime, histogram, median, regimeMix } from '../data/intel'
 import {
@@ -14,6 +15,7 @@ import {
 import { useIntel } from '../data/useIntel'
 import { useAuth } from '../auth/useAuth'
 import { useSelection } from '../state/SelectionContext'
+import { useTheme } from '../state/theme'
 import { cx, deltaFromPercent, formatNumber, formatPercent, formatRate, formatSigned } from '../utils/format'
 import { ageLabel, articleSource, articleInsight, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
 
@@ -32,6 +34,7 @@ export function DashboardPage() {
   const { user } = useAuth()
   const { openAnalysis, watchlist } = useSelection()
   const { rows, indices } = intel
+  const theme = useTheme()
   const [predTab, setPredTab] = useState<'monthly' | 'weekly'>('monthly')
   const [scenarioIds, setScenarioIds] = useState(SAMPLE_SCENARIOS.map((item) => item.id))
   const [activeScenario, setActiveScenario] = useState(SAMPLE_SCENARIOS[0].id)
@@ -87,7 +90,7 @@ export function DashboardPage() {
       const fillB = ctx.createLinearGradient(0, 0, 0, 220)
       fillB.addColorStop(0, 'rgba(167,139,250,0.18)')
       fillB.addColorStop(1, 'rgba(167,139,250,0)')
-      const point = { pointRadius: 6, pointBorderColor: '#0d0d0f', pointBorderWidth: 2, pointHoverRadius: 9, tension: 0.42, fill: true }
+      const point = { pointRadius: 6, pointBorderColor: cssVar('--surface-2'), pointBorderWidth: 2, pointHoverRadius: 9, tension: 0.42, fill: true }
       return {
         type: 'line' as const,
         data: {
@@ -103,17 +106,19 @@ export function DashboardPage() {
           interaction: { mode: 'index' as const, intersect: false },
           animation: { duration: 900 },
           plugins: {
-            legend: { display: true, position: 'top' as const, align: 'end' as const, labels: { color: '#888890', font: { size: 11, weight: '600' as const }, boxWidth: 14, boxHeight: 5, padding: 16 } },
+            legend: { display: true, position: 'top' as const, align: 'end' as const, labels: { font: { size: 11, weight: '600' as const }, boxWidth: 14, boxHeight: 5, padding: 16 } },
             tooltip: { callbacks: { label: (c: { dataset: { label?: string }; parsed: { y: number | null } }) => ` ${c.dataset.label}: ${(c.parsed.y ?? 0).toFixed(2)}%` } },
           },
           scales: {
-            x: { grid: { color: 'rgba(255,255,255,0.04)' }, ticks: { color: '#666670', font: { size: 11 } } },
-            y: { min: 1.2, max: 2.1, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#666670', font: { size: 11 }, callback: (v: string | number) => `${Number(v).toFixed(1)}%` } },
+            x: { grid: {}, ticks: { font: { size: 11 } } },
+            y: { min: 1.2, max: 2.1, grid: {}, ticks: { font: { size: 11 }, callback: (v: string | number) => `${Number(v).toFixed(1)}%` } },
           },
         },
       }
     },
-    [predTab],
+    // The point ring colour comes from the theme, so rebuild when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [predTab, theme],
   )
 
   const miniBars = bins.length ? bins : []
