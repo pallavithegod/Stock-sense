@@ -15,6 +15,7 @@ import { useSelection } from '../state/SelectionContext'
 import { formatNumber, formatPercent, formatRate } from '../utils/format'
 import { marketSession } from '../utils/marketClock'
 import { Avatar } from '../components/Avatar'
+import { ThemeToggle } from '../components/ThemeToggle'
 import { displayName } from '../state/profile'
 
 const NAV_ICONS: Record<AppPage, string> = {
@@ -242,6 +243,7 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
               <span className="tb-notif-text">{elevated ? `${elevated} Elevated` : 'No Alerts'}</span>
             </button>
             <div className="tb-date-chip">{clock}</div>
+            <ThemeToggle />
             {user ? (
               <div className="profile-menu">
                 <button aria-haspopup="menu" aria-label="Profile menu" className="tb-avatar" onClick={() => onPageChange('settings')} type="button">

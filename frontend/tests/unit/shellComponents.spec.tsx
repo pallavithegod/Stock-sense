@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { DataStatus } from '../../src/components/DataStatus'
 import { GlobalSearch } from '../../src/components/GlobalSearch'
+import { ThemeToggle } from '../../src/components/ThemeToggle'
 
 describe('DataStatus', () => {
   test.each([
@@ -59,8 +60,27 @@ describe('GlobalSearch', () => {
     render(<GlobalSearch onSelect={vi.fn()} />)
     const box = screen.getByRole('combobox')
     await user.type(box, 'qqzzxx')
-    expect(await screen.findByText('No matching NSE stocks.')).toBeVisible()
+    expect(await screen.findByText('No matching NSE or BSE stocks.')).toBeVisible()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(box).toHaveAttribute('aria-expanded', 'false'))
+  })
+})
+
+describe('ThemeToggle', () => {
+  afterEach(() => {
+    window.localStorage.clear()
+    document.documentElement.setAttribute('data-theme', 'dark')
+  })
+
+  test('switches between dark and light, applies it to the page and remembers it', async () => {
+    const user = userEvent.setup()
+    document.documentElement.setAttribute('data-theme', 'dark')
+    window.localStorage.setItem('stocksense.theme', 'dark')
+    render(<ThemeToggle />)
+    await user.click(screen.getByRole('button', { name: 'Switch to light mode' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'light')
+    expect(window.localStorage.getItem('stocksense.theme')).toBe('light')
+    await user.click(screen.getByRole('button', { name: 'Switch to dark mode' }))
+    expect(document.documentElement).toHaveAttribute('data-theme', 'dark')
   })
 })

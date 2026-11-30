@@ -1,6 +1,5 @@
 import { useMemo } from 'react'
-import { Bar, CardTitle, Loading, PageHeader, SampleTag, Stat } from '../components/ui'
-import { SAMPLE_NEWS } from '../data/samples'
+import { Bar, CardTitle, Loading, PageHeader, Stat } from '../components/ui'
 import { useIntel } from '../data/useIntel'
 import { cx } from '../utils/format'
 import { ageLabel, articleInsight, articleSource, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
@@ -9,14 +8,14 @@ import type { NewsArticle } from '../types/news'
 
 const TONE: Record<Sentiment, string> = { positive: 'sbadge-b', negative: 'sbadge-s', neutral: 'sbadge-h', unrated: 'sbadge-n' }
 
-function NewsCard({ article, sample }: { article: NewsArticle; sample?: boolean }) {
+function NewsCard({ article }: { article: NewsArticle }) {
   const url = articleUrl(article)
   const sentiment = sentimentOf(article)
   const score = sentimentScore(article)
   const insight = articleInsight(article)
   const body = (
     <>
-      <div className="news-card-top"><span>{articleSource(article)}</span><span>{sample ? 'Sample' : ageLabel(article)}</span></div>
+      <div className="news-card-top"><span>{articleSource(article)}</span><span>{ageLabel(article)}</span></div>
       <h4>{article.title}{url ? <i aria-hidden="true" className="fa-solid fa-arrow-up-right-from-square news-ext" /> : null}</h4>
       <div className="news-card-sent">
         <span className={cx('sbadge', TONE[sentiment])}>{sentiment.toUpperCase()}</span>
@@ -36,12 +35,7 @@ export function NewsPage() {
   const intel = useIntel()
   const payload = intel.news.data?.data
   const live = payload?.articles ?? []
-  const usingSample = !live.length && !intel.news.loading
-  const sampleArticles = useMemo<NewsArticle[]>(
-    () => SAMPLE_NEWS.map((item) => ({ title: item.title, source: item.source, sentiment: item.sentiment, sentiment_score: item.score, sector: item.sector, why_it_matters: item.why })),
-    [],
-  )
-  const articles = (usingSample ? sampleArticles : live).slice(0, 35)
+  const articles = live.slice(0, 35)
   const ratedCount = articles.filter((article) => sentimentOf(article) !== 'unrated').length
   const average = ratedCount ? articles.reduce((sum, article) => sum + sentimentScore(article), 0) / ratedCount : 0
   const mood = !ratedCount ? 'UNRATED' : average > 0.1 ? 'POSITIVE' : average < -0.1 ? 'NEGATIVE' : 'NEUTRAL'
@@ -57,7 +51,7 @@ export function NewsPage() {
 
   return (
     <>
-      <PageHeader title="Market News & Sentiment" subtitle="Headlines from the live market feed, with sentiment where the feed provides it." actions={usingSample ? <SampleTag detail="The live feed returned no articles, so sample headlines are shown." /> : undefined} />
+      <PageHeader title="Market News & Sentiment" subtitle="Headlines from the live market feed, with sentiment where the feed provides it." />
 
       <div className="card">
         <CardTitle icon="fa-gauge">Market Sentiment</CardTitle>
@@ -77,7 +71,7 @@ export function NewsPage() {
 
       <div className="card">
         <CardTitle icon="fa-newspaper">Top Market News</CardTitle>
-        {intel.news.loading && !articles.length ? <Loading>Loading headlines...</Loading> : <div className="news-grid">{articles.map((article, index) => <NewsCard article={article} key={index} sample={usingSample} />)}</div>}
+        {!articles.length ? (<Loading>{intel.news.loading ? 'Loading headlines...' : intel.news.error ? `Could not load headlines: ${intel.news.error}` : 'No headlines in the live feed right now.'}{!intel.news.loading ? <> <button className="btn btn--xs" onClick={() => intel.news.refetch()} type="button">Retry</button></> : null}</Loading>) : <div className="news-grid">{articles.map((article, index) => <NewsCard article={article} key={index} />)}</div>}
       </div>
 
       {bySector.length ? (
@@ -87,7 +81,7 @@ export function NewsPage() {
             {bySector.map(([sector, list]) => (
               <section key={sector}>
                 <h4 className="sector-title">{sector} Sector</h4>
-                {list.slice(0, 5).map((article, index) => <NewsCard article={article} key={index} sample={usingSample} />)}
+                {list.slice(0, 5).map((article, index) => <NewsCard article={article} key={index} />)}
               </section>
             ))}
           </div>

@@ -47,13 +47,14 @@ function extractCollection<T>(payload: PortfolioEnvelope<T[]> | T[] | Record<str
 }
 
 export async function getPortfolioState(options?: RequestOptions) {
-  const state = await apiClient.get<PortfolioState>('/portfolio', {
+  const { data: state, meta } = await apiClient.getWithMeta<PortfolioState>('/portfolio', {
     timeoutMs: 20000,
     ...options,
   })
   recordOf(state, 'portfolio state response')
+  const provider = meta?.provenance?.provider
   if (Array.isArray(state.positions) && state.positions.length > 0) {
-    return state
+    return { ...state, provider } satisfies PortfolioState
   }
 
   const positions = await getPortfolio(options)
@@ -62,6 +63,7 @@ export async function getPortfolioState(options?: RequestOptions) {
     success: state.success ?? true,
     positions,
     account_metrics: state.account_metrics ?? {},
+    provider,
   } satisfies PortfolioState
 }
 

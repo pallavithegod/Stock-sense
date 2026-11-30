@@ -4,10 +4,19 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0d0d0f" />
+    <meta name="color-scheme" content="dark light" />
     <title>NEXUS AI Quantum - StockSense</title>
+    <script>
+      // Apply the saved (or system) theme before first paint so there is no flash.
+      try {
+        var saved = localStorage.getItem('stocksense.theme')
+        var theme = saved === 'light' || saved === 'dark' ? saved : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+        document.documentElement.setAttribute('data-theme', theme)
+        document.documentElement.style.colorScheme = theme
+      } catch (e) {}
+    </script>
   </head>
-  <body style="background:#0d0d0f">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

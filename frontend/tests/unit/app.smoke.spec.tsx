@@ -41,7 +41,7 @@ describe('guest app smoke', () => {
     ['/alerts', 'Smart Alerts'],
     ['/news', 'Market News & Sentiment'],
     ['/research', 'AI Console'],
-    ['/portfolio', 'Sign in to StockSense'],
+    ['/portfolio', 'Welcome back'],
     ['/stocks', 'Market Indices'],
   ])('%s renders', async (path, text) => {
     window.history.pushState(null, '', path)

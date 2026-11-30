@@ -8,7 +8,6 @@ import {
   SAMPLE_CRYPTO,
   SAMPLE_FORECAST_VS_REALISED,
   SAMPLE_FX,
-  SAMPLE_NEWS,
   SAMPLE_RATES,
   SAMPLE_SCENARIOS,
 } from '../data/samples'
@@ -233,7 +232,7 @@ export function DashboardPage() {
       <div className="row-3">
         <div className="card card--news">
           <div className="news-header">
-            <CardTitle icon="fa-newspaper" tag={liveNews ? undefined : <SampleTag detail="Live news feed returned no articles." />}>News &amp; Event Impact</CardTitle>
+            <CardTitle icon="fa-newspaper">News &amp; Event Impact</CardTitle>
             <span className="news-dropdown">Latest Feed</span>
           </div>
           {liveNews
@@ -260,17 +259,16 @@ export function DashboardPage() {
                   <div className="news-item" key={`${article.title}-${index}`}>{body}</div>
                 )
               })
-            : SAMPLE_NEWS.slice(0, 3).map((item) => (
-                <div className="news-item" key={item.title}>
-                  <div className="news-item-icon"><i aria-hidden="true" className="fa-solid fa-chart-line" style={{ fontSize: 13, color: '#4fd1c5' }} /></div>
-                  <div className="news-item-content">
-                    <div className="news-item-source">{item.title}</div>
-                    <div className="news-item-meta"><span className="news-sentiment-pos">Sentiment: {item.sentiment}</span><div className="news-heat-bar">{heatCells(item.score)}</div></div>
-                    <div className="news-item-desc">{item.why}</div>
-                    <div className="news-item-stats"><span className="news-stat">{item.sector}</span></div>
-                  </div>
+            : (
+                <div className="news-empty" role="status">
+                  {intel.news.loading
+                    ? 'Loading headlines...'
+                    : intel.news.error
+                      ? `Could not load headlines: ${intel.news.error}`
+                      : 'No headlines in the live feed right now.'}
+                  {!intel.news.loading ? <> <button className="btn btn--xs" onClick={() => intel.news.refetch()} type="button">Retry</button></> : null}
                 </div>
-              ))}
+              )}
         </div>
 
         <div className="card card--alerts">

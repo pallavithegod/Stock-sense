@@ -115,9 +115,14 @@ describe('stock directory search', () => {
     expect(searchDirectory(rows, 'zzzz')).toEqual([])
     expect(searchDirectory(rows, 'tata', 8, new Set(['TATAMOTORS']))[0].symbol).toBe('TATAMOTORS')
   })
-  test('the bundled directory covers the whole NSE list', async () => {
+  test('the bundled directory covers NSE and BSE, including BSE-only stocks and scrip codes', async () => {
     const all = await loadStockDirectory()
-    expect(all.length).toBeGreaterThan(2000)
-    expect(searchDirectory(all, 'reliance')[0].symbol).toBe('RELIANCE')
+    expect(all.length).toBeGreaterThan(5000)
+    expect(searchDirectory(all, 'reliance')[0]).toMatchObject({ symbol: 'RELIANCE', exchange: 'NSE, BSE' })
+    expect(searchDirectory(all, '500325')[0]).toMatchObject({ symbol: 'RELIANCE', bseCode: '500325' })
+    const bseOnly = all.find((row) => row[2] === 'B')
+    expect(bseOnly).toBeDefined()
+    expect(searchDirectory(all, bseOnly![0])[0]).toMatchObject({ exchange: 'BSE' })
+    expect(searchDirectory(all, bseOnly![0])[0].display).toMatch(/\.BO$/)
   })
 })

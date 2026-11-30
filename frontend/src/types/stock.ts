@@ -4,6 +4,8 @@ export type StockSearchResult = {
   name?: string
   sector?: string
   exchange?: string
+  /** BSE scrip code, when the stock is listed on BSE. */
+  bseCode?: string
   price?: number
   current_price?: number
   change_percent?: number

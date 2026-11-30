@@ -36,5 +36,5 @@ test('selecting a stock row opens the analysis modal', async ({ page }) => {
 
 test('portfolio asks guests to sign in', async ({ page }) => {
   await page.goto('/portfolio')
-  await expect(page.getByText('Sign in to StockSense')).toBeVisible()
+  await expect(page.getByText('Welcome back')).toBeVisible()
 })

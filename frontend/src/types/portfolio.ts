@@ -24,6 +24,8 @@ export type PortfolioState = {
   positions: PortfolioPosition[]
   account_metrics?: Record<string, unknown>
   stale?: boolean
+  /** Which repository answered ("local_sqlite_portfolio" means the API is not using Supabase). From response provenance. */
+  provider?: string
 }
 
 export type PortfolioLot = {

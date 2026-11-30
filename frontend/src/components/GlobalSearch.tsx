@@ -16,17 +16,20 @@ type GlobalSearchProps = {
 }
 
 /** Stock search combobox backed by `/api/v1/search`. Used in the top bar and wherever a symbol is picked. */
-export function GlobalSearch({ onSelect, placeholder = 'Search any NSE stock', className }: GlobalSearchProps) {
+export function GlobalSearch({ onSelect, placeholder = 'Search any NSE or BSE stock', className }: GlobalSearchProps) {
   const listId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const [text, setText] = useState('')
   const [directory, setDirectory] = useState<DirectoryRow[] | null>(null)
   const [failed, setFailed] = useState(false)
+  const [wanted, setWanted] = useState(false)
   const forecasts = useForecastsQuery()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
 
+  // The stock list (about 100 kB gzipped) loads when the box is first used, not on page load.
   useEffect(() => {
+    if (!wanted) return undefined
     let active = true
     loadStockDirectory()
       .then((rows) => active && setDirectory(rows))
@@ -34,7 +37,7 @@ export function GlobalSearch({ onSelect, placeholder = 'Search any NSE stock', c
     return () => {
       active = false
     }
-  }, [])
+  }, [wanted])
 
   useEffect(() => {
     if (!open) return undefined
@@ -91,7 +94,10 @@ export function GlobalSearch({ onSelect, placeholder = 'Search any NSE stock', c
             setActive(0)
             setOpen(true)
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setWanted(true)
+            setOpen(true)
+          }}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           role="combobox"
@@ -113,11 +119,12 @@ export function GlobalSearch({ onSelect, placeholder = 'Search any NSE stock', c
             >
               <strong>{stockDisplaySymbol(stock)}</strong>
               <span>{stockDisplayName(stock)}</span>
+              <em className="search-ex">{stock.exchange}</em>
             </li>
           ))}
           {!results.length ? (
             <li aria-disabled="true" className="global-search-note" role="option">
-              {failed ? 'Could not load the stock list. Reload the page.' : !directory ? 'Loading stock list...' : 'No matching NSE stocks.'}
+              {failed ? 'Could not load the stock list. Reload the page.' : !directory ? 'Loading stock list...' : 'No matching NSE or BSE stocks.'}
             </li>
           ) : null}
         </ul>

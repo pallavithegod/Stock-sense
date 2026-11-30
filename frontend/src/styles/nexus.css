@@ -13,13 +13,15 @@
   --font:'Inter',-apple-system,sans-serif;
   --mono:'JetBrains Mono','Courier New',monospace;
   --sidebar-w:265px;
+  --scroll:#333;--scroll-hover:#444;
+  color-scheme:dark;
 }
 html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:13px;-webkit-font-smoothing:antialiased;overflow:hidden}
 .app-shell{display:grid;grid-template-columns:var(--sidebar-w) 1fr;height:100vh;overflow:hidden}
 
 /* ══ SIDEBAR ══ */
-.sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;gap:8px;padding:12px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#333 transparent}
-.sidebar::-webkit-scrollbar{width:3px}.sidebar::-webkit-scrollbar-thumb{background:#333;border-radius:2px}
+.sidebar{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;gap:8px;padding:12px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
+.sidebar::-webkit-scrollbar{width:3px}.sidebar::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:2px}
 .sidebar-header{display:flex;align-items:center;gap:8px;padding:8px 4px;margin-bottom:4px}
 .logo-mark{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#f0c040,#b87a00);display:flex;align-items:center;justify-content:center;box-shadow:0 0 18px rgba(240,192,64,.4);flex-shrink:0}
 .logo-mark i{color:#0a0a0c;font-size:16px;animation:atom-spin 10s linear infinite}
@@ -118,8 +120,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .tb-avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#4fd1c5,#60a5fa);color:#000;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;cursor:pointer}
 
 /* ══ CONTENT GRID ══ */
-.content-grid{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:#333 transparent}
-.content-grid::-webkit-scrollbar{width:4px}.content-grid::-webkit-scrollbar-thumb{background:#333;border-radius:2px}
+.content-grid{flex:1;overflow-y:auto;overflow-x:hidden;padding:10px 12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin;scrollbar-color:var(--scroll) transparent}
+.content-grid::-webkit-scrollbar{width:4px}.content-grid::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:2px}
 .card{background:var(--surface-2);border:1px solid var(--border);border-radius:14px;padding:12px 14px;animation:fadeIn .35s ease-out forwards;transition:border-color .2s,box-shadow .2s}
 .card:hover{border-color:rgba(79,209,197,.2);box-shadow:0 0 24px rgba(79,209,197,.04)}
 @keyframes fadeIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
@@ -304,4 +306,4 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 @media(max-width:1400px){.row-4{grid-template-columns:1fr 1fr 1fr}}
 @media(max-width:1100px){:root{--sidebar-w:220px}.row-2{grid-template-columns:1fr}.row-1{grid-template-columns:1fr}.row-3{grid-template-columns:1fr 1fr}}
 @media(max-width:800px){.app-shell{grid-template-columns:1fr}.sidebar{display:none}.row-3,.row-4{grid-template-columns:1fr 1fr}}
-::-webkit-scrollbar{width:4px;height:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:#2a2a2e;border-radius:2px}::-webkit-scrollbar-thumb:hover{background:#444}
+::-webkit-scrollbar{width:4px;height:4px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:2px}::-webkit-scrollbar-thumb:hover{background:var(--scroll-hover)}

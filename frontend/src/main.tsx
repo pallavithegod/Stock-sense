@@ -12,6 +12,9 @@ import '@fontsource/jetbrains-mono/600.css'
 import './styles/nexus.css'
 import './styles/pages.css'
 import App from './App.tsx'
+import { applyTheme } from './state/theme'
+
+applyTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { API_BASE_URL } from '../../config/env'
 import { Bar, CardTitle, Empty, Loading, RegimeBadge, SampleTag, Stat } from '../../components/ui'
 import type { IntelRow } from '../../data/intel'
 import { SAMPLE_FUNDAMENTALS, SAMPLE_INTELLIGENCE } from '../../data/samples'
@@ -241,7 +242,7 @@ export function HoldingsTable({ expanded, loading, onExpand, onRetry, onLots, on
   return (
     <div className="card">
       <CardTitle icon="fa-briefcase">Holdings</CardTitle>
-      {loading ? <Loading>Loading holdings...</Loading> : error ? <Empty>Could not load holdings. {error} <button className="btn btn--sm" onClick={onRetry} type="button">Retry</button></Empty> : positions.length ? (
+      {loading ? <Loading>Loading holdings...</Loading> : error ? <Empty>Could not load holdings. {error} <span className="muted">(API: {API_BASE_URL})</span> <button className="btn btn--sm" onClick={onRetry} type="button">Retry</button></Empty> : positions.length ? (
         <div className="table-wrap">
           <table className="data-table data-table--wide">
             <caption className="sr-only">Open positions with value, profit and loss, risk and forecast range</caption>

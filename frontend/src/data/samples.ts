@@ -87,12 +87,6 @@ export const SAMPLE_ALERTS = [
   { symbol: 'TCS', condition: 'Price above', target: 4200, current: 4088.8, triggered: false },
 ]
 
-export const SAMPLE_NEWS = [
-  { title: 'Banking stocks lead the session as credit growth data surprises on the upside', source: 'Market Wire', sentiment: 'positive', score: 0.72, sector: 'Banking', why: 'Credit growth feeds loan-book expansion and margins for large lenders.' },
-  { title: 'IT majors hold steady ahead of quarterly guidance updates', source: 'Market Wire', sentiment: 'neutral', score: 0.05, sector: 'IT', why: 'Guidance changes tend to move the whole sector at once.' },
-  { title: 'Crude oil edges higher on supply concerns, energy names firm', source: 'Market Wire', sentiment: 'positive', score: 0.38, sector: 'Energy', why: 'Higher crude lifts upstream earnings but raises input costs elsewhere.' },
-  { title: 'FMCG volumes soften as rural demand stays uneven', source: 'Market Wire', sentiment: 'negative', score: -0.41, sector: 'FMCG', why: 'Volume softness limits operating leverage for staples makers.' },
-]
 
 /** The 28 engine cards on the Analytics cockpit. `live` ones are overwritten with computed values. */
 export type EngineSample = { name: string; value: string; status: 'NOMINAL' | 'OK' | 'SAFE' | 'CAUTION' | 'WARNING' | 'UNKNOWN'; live?: string }

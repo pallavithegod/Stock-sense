@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createPortfolioPosition, recordPortfolioSell, simulatePortfolioSell } from '../api/portfolio'
 import { PageHeader } from '../components/ui'
+import { useAuth } from '../auth/useAuth'
 import { useIntel } from '../data/useIntel'
 import { invalidateQueries } from '../query/useQuery'
 import { useSelection } from '../state/SelectionContext'
@@ -39,6 +40,7 @@ function download(name: string, text: string) {
 
 export function PortfolioPage() {
   const intel = useIntel()
+  const { user } = useAuth()
   const { openAnalysis } = useSelection()
   const [expanded, setExpanded] = useState('')
   const [modal, setModal] = useState<{ type: 'sell' | 'lots'; symbol: string } | null>(null)
@@ -179,6 +181,11 @@ export function PortfolioPage() {
           </>
         }
       />
+      {user && portfolio.data?.provider === 'local_sqlite_portfolio' ? (
+        <div className="banner-warn" role="alert">
+          This API is running without sign-in enforcement (REQUIRE_AUTH is off), so it is showing its local database, not the portfolio saved under your account ({user.email}). Run the API with REQUIRE_AUTH=True and your Supabase keys, or point VITE_API_BASE_URL at the deployed API.
+        </div>
+      ) : null}
       {error ? <div className="banner-error" role="alert">{error}</div> : null}
       {message ? <div className="banner-ok" role="status">{message}</div> : null}
 
