@@ -115,7 +115,7 @@ export function ResearchPage() {
     <>
       <div className="card research-head">
         <div className="research-id">
-          <span className="logo-name">NEXUS AI<span className="logo-quantum">QUANTUM</span></span>
+          <span className="logo-name">StockSense</span>
           <strong className="cockpit-symbol">{focusSymbol}</strong>
           <span className="muted">{entry?.name ?? quote?.name ?? ''}</span>
         </div>

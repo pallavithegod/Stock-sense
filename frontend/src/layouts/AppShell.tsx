@@ -109,7 +109,7 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
           </div>
           <div className="logo-text">
             <span className="logo-name">
-              NEXUS AI<span className="logo-quantum">QUANTUM</span>
+              StockSense
             </span>
           </div>
           <button className="logo-bell" onClick={() => onPageChange('alerts')} title="Alerts" type="button" aria-label="Open alerts">

@@ -57,7 +57,7 @@ export function AuthPage() {
     <section className="auth-shell">
       <aside className="auth-brand">
         <div className="auth-logo"><i aria-hidden="true" className="fa-solid fa-atom" /></div>
-        <h2>NEXUS AI <span>QUANTUM</span></h2>
+        <h2>StockSense</h2>
         <p>Market intelligence for Indian equities.</p>
         <ul>
           <li><i aria-hidden="true" className="fa-solid fa-briefcase" /> Private portfolio with FIFO lot accounting</li>
