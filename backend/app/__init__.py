@@ -18,12 +18,18 @@ from backend.domain.predictions.volatility import VolatilityForecastService
 from backend.domain.portfolio import PortfolioService, SQLitePortfolioRepository
 from backend.domain.portfolio.supabase_repository import SupabasePortfolioRepository
 from backend.domain.portfolio.service import PortfolioRepository
+from backend.domain.alerts import AlertService, SupabaseAlertStore
+from backend.domain.market.directory import StockDirectory
+from backend.domain.portfolio.risk import analyze as analyze_portfolio
 from backend.domain.system import SystemService
 from backend.routes.api_v1 import create_api_v1_blueprint
 from backend.routes.health import create_health_blueprint
 from backend.services.market_data import build_market_data_client
 from backend.services.daily_market_collection import SupabaseDailyBarStore
+from backend.services.market_overview import MarketOverviewService
+from backend.services.news_enrichment import NewsEnricher
 from backend.services.news_service import NewsService
+from backend.services.stock_insights import StockInsightsService
 from backend.services.volatility_forecast_store import SupabaseVolatilityForecastStore
 from backend.services.observability import configure_logging, install_request_observability
 from backend.services.security import (
@@ -42,7 +48,7 @@ def _build_services(settings: Settings) -> AppServices:
         timeout_seconds=settings.provider_timeout_seconds,
         cache_ttl_seconds=settings.cache_timeout,
     )
-    market = MarketService(MarketUniverse(), market_data=market_data)
+    market = MarketService(MarketUniverse(), market_data=market_data, directory=StockDirectory())
     supabase_auth = None
     if settings.supabase_url and settings.supabase_publishable_key:
         supabase_auth = SupabaseAuthClient(
@@ -83,7 +89,56 @@ def _build_services(settings: Settings) -> AppServices:
         if settings.require_auth
         else None
     )
-    dashboard = DashboardService(market_service=market, portfolio_service=portfolio)
+    overview = MarketOverviewService(
+        fetcher=(lambda symbols: {}) if (settings.disable_startup_network or settings.testing) else None,
+        fred_api_key="" if settings.testing else None,
+    )
+    offline = settings.disable_startup_network or settings.testing
+    insights = StockInsightsService(
+        market=market,
+        volatility=volatility,
+        overview=overview,
+        info_fetcher=(lambda candidates: None) if offline else None,
+        panel_fetcher=(lambda symbols: {}) if offline else None,
+    )
+    def analyze_holdings(holdings: list[dict[str, Any]]) -> dict[str, Any] | None:
+        board = volatility.latest_payload()
+        forecasts = {f["symbol"]: f for f in board.get("forecasts", [])}
+        symbols = [str(h.get("symbol") or "").upper() for h in holdings]
+        if not forecasts or not any(s in forecasts for s in symbols):
+            return None
+        return analyze_portfolio(
+            holdings,
+            forecasts,
+            insights.returns_for([s for s in symbols if s in forecasts]),
+            {s: str(d.get("sector") or "") for s, d in market.symbols.items()},
+            universe_vols=[float(f["expected_volatility_pct"]) for f in forecasts.values()],
+            vol_scorecard=volatility.scorecard_payload(),
+        )
+
+    portfolio.risk_analyzer = analyze_holdings
+
+    def alert_price(symbol: str) -> float | None:
+        row = market.get_stock(symbol)
+        for key in ("current_price", "price"):
+            if row and isinstance(row.get(key), (int, float)):
+                return float(row[key])
+        view = next((f for f in volatility.latest_payload().get("forecasts", []) if f["symbol"] == symbol), None)
+        return float(view["last_close"]) if view else None
+
+    def alert_vol(symbol: str) -> float | None:
+        view = next((f for f in volatility.latest_payload().get("forecasts", []) if f["symbol"] == symbol), None)
+        return float(view["expected_volatility_pct"]) if view else None
+
+    alerts = AlertService(
+        SupabaseAlertStore(supabase_url=settings.supabase_url, publishable_key=settings.supabase_publishable_key)
+        if settings.require_auth
+        else None,
+        known_symbols=lambda: set(market.symbols),
+        price_lookup=alert_price,
+        vol_lookup=alert_vol,
+    )
+    dashboard = DashboardService(market_service=market, portfolio_service=portfolio, overview=overview)
     runtime.cache_ttl = settings.cache_timeout
     system = SystemService(
         project_root=settings.project_root,
@@ -111,6 +166,9 @@ def _build_services(settings: Settings) -> AppServices:
         logger=logger,
         ai_engine_state=ai_engine_state,
         volatility=volatility,
+        overview=overview,
+        insights=insights,
+        alerts=alerts,
     )
 
 
@@ -142,6 +200,7 @@ def _register_blueprints(app: Flask, services: AppServices) -> None:
     news_service = NewsService(
         normalize_symbol=normalize_symbol,
         api_key="" if services.settings.testing else None,
+        enricher=NewsEnricher(services.market.symbols).enrich,
     )
     app.register_blueprint(create_health_blueprint())
     app.register_blueprint(create_api_v1_blueprint(services=services, news_service=news_service))

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from backend.domain.market.directory import StockDirectory
 from backend.domain.market.universe import default_universe_symbols
 from backend.services.market_data import ProviderResponse, ResilientMarketDataClient, normalize_symbol
 
@@ -21,9 +22,18 @@ class MarketUniverse:
 
 
 class MarketService:
-    def __init__(self, universe: MarketUniverse, *, market_data: ResilientMarketDataClient | None = None):
+    def __init__(
+        self,
+        universe: MarketUniverse,
+        *,
+        market_data: ResilientMarketDataClient | None = None,
+        directory: StockDirectory | None = None,
+    ):
         self.universe = universe
         self.market_data = market_data
+        self.directory = directory
+        if directory is not None:
+            directory.merge({symbol: str(data.get("name", symbol)) for symbol, data in universe.symbols.items()})
 
     @property
     def symbols(self) -> dict[str, dict[str, Any]]:
@@ -59,7 +69,18 @@ class MarketService:
             row["provider_error_code"] = quote.error_code
         return row
 
+    def _listing_row(self, entry: dict[str, Any], quote: ProviderResponse | None = None) -> dict[str, Any]:
+        """A listed stock outside the tracked universe: identity from the directory, price from the provider."""
+        data = {"name": entry["name"], "sector": None, "exchange_symbols": [entry["display"]]}
+        return self._stock_row(entry["symbol"], data, quote=quote)
+
     def search(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+        if self.directory is not None:
+            rows = []
+            for entry in self.directory.search(query, limit=limit, preferred=self.universe.symbols):
+                tracked = self.universe.symbols.get(entry["symbol"])
+                rows.append(self._stock_row(entry["symbol"], tracked) if tracked else self._listing_row(entry))
+            return rows
         needle = normalize_symbol(query)
         if not needle:
             return []
@@ -89,9 +110,24 @@ class MarketService:
             return None
         data = self.universe.symbols.get(base_symbol)
         if not data:
-            return None
+            entry = self.directory.lookup(base_symbol) if self.directory is not None else None
+            if entry is None:
+                return None
+            quote = self._listed_quote(entry)
+            return self._listing_row(entry, quote=quote)
         quote = self.market_data.quote(base_symbol, allow_stale=True) if self.market_data else None
         return self._stock_row(base_symbol, data, quote=quote)
+
+    def _listed_quote(self, entry: dict[str, Any]) -> ProviderResponse | None:
+        if self.market_data is None:
+            return None
+        quote = self.market_data.quote(entry["symbol"], allow_stale=True)
+        if quote.state != "live" and entry.get("bse_code"):
+            # BSE-only listings are often keyed by scrip code at the provider.
+            alternative = self.market_data.quote(f"{entry['bse_code']}.BO", allow_stale=True)
+            if alternative.state == "live":
+                return alternative
+        return quote
 
     def universe_payload(self) -> dict[str, Any]:
         rows = self.list_stocks(limit=len(self.universe.symbols) or 1)
@@ -117,6 +153,13 @@ class MarketService:
         base_symbol = normalize_symbol(symbol) or str(symbol).upper()
         response = self.market_data.history(base_symbol, period="1y", interval="1d", allow_stale=True) if self.market_data else None
         prices = response.data.get("prices", []) if response and isinstance(response.data, dict) else []
+        if not prices and self.market_data and self.directory is not None:
+            entry = self.directory.lookup(base_symbol)
+            if entry and entry.get("bse_code"):
+                alternative = self.market_data.history(f"{entry['bse_code']}.BO", period="1y", interval="1d", allow_stale=True)
+                alt_prices = alternative.data.get("prices", []) if isinstance(alternative.data, dict) else []
+                if alt_prices:
+                    response, prices = alternative, alt_prices
         return {
             "success": True,
             "symbol": base_symbol,

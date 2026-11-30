@@ -28,7 +28,9 @@ class NewsService:
         session: requests.Session | None = None,
         cache_ttl_seconds: int = DEFAULT_CACHE_TTL_SECONDS,
         min_interval_seconds: float = DEFAULT_MIN_INTERVAL_SECONDS,
+        enricher: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ):
+        self._enricher = enricher
         self._normalize_symbol = normalize_symbol
         # GNews limits request rate (free plans allow about one request per
         # second), so upstream calls from this process are spaced out.
@@ -89,6 +91,8 @@ class NewsService:
             for article in payload["articles"]
             if (normalized := _normalize_article(article)) is not None
         ]
+        if self._enricher is not None:
+            articles = [self._enricher(article) for article in articles]
         fetched_at = self._timestamp()
         self._cache[cache_key] = (
             time.monotonic() + self._cache_ttl_seconds,

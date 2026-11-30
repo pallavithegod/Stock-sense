@@ -4,7 +4,7 @@ import { GlobalSearch } from '../components/GlobalSearch'
 import { Bar, CardTitle, PageHeader, RegimeBadge, SampleTag, Stat } from '../components/ui'
 import { REGIMES, dominantRegime, median, regimeMix, sectorVolatility } from '../data/intel'
 import type { IntelRow, Regime } from '../data/intel'
-import { SAMPLE_HIT_RATE_BY_HORIZON } from '../data/samples'
+import { useMacroPressureQuery } from '../data/useMarket'
 import { useIntel } from '../data/useIntel'
 import { useSelection } from '../state/SelectionContext'
 import { cx, formatNumber, formatRate } from '../utils/format'
@@ -38,6 +38,10 @@ export function PredictionsPage() {
   const sectors = useMemo(() => sectorVolatility(rows), [rows])
   const session = marketSession()
   const scoreboard = intel.scorecard.data?.data
+  const macro = useMacroPressureQuery().data?.data
+  const byHorizon = useMemo(() => scoreboard?.by_horizon ?? [], [scoreboard])
+  // Shannon entropy of the regime mix, scaled 0-1: 0 when every stock is in one regime, 1 when evenly split.
+  const entropy = rows.length ? -[mix.Low, mix.Moderate, mix.Elevated].map((share) => share / 100).filter((share) => share > 0).reduce((sum, share) => sum + share * Math.log(share), 0) / Math.log(3) : undefined
   const articles = intel.news.data?.data.articles ?? []
   const rated = articles.map(sentimentOf).filter((item) => item !== 'unrated')
   const posShare = rated.length ? Math.round((rated.filter((item) => item === 'positive').length / rated.length) * 100) : undefined
@@ -83,10 +87,10 @@ export function PredictionsPage() {
     () => ({
       type: 'bar' as const,
       data: {
-        labels: SAMPLE_HIT_RATE_BY_HORIZON.labels,
+        labels: byHorizon.map((item) => item.label),
         datasets: [
-          { type: 'line' as const, label: 'Range hit rate (%)', data: SAMPLE_HIT_RATE_BY_HORIZON.hitRate, borderColor: '#4fd1c5', backgroundColor: '#4fd1c5', yAxisID: 'y', tension: 0.35, borderWidth: 2.2, pointRadius: 4 },
-          { label: 'Forecast count', data: SAMPLE_HIT_RATE_BY_HORIZON.count, backgroundColor: 'rgba(167,139,250,0.35)', yAxisID: 'y1', borderRadius: 4 },
+          { type: 'line' as const, label: 'Range hit rate (%)', data: byHorizon.map((item) => Math.round(item.observed_80 * 1000) / 10), borderColor: '#4fd1c5', backgroundColor: '#4fd1c5', yAxisID: 'y', tension: 0.35, borderWidth: 2.2, pointRadius: 4 },
+          { label: 'Forecast count', data: byHorizon.map((item) => item.scored_forecasts), backgroundColor: 'rgba(167,139,250,0.35)', yAxisID: 'y1', borderRadius: 4 },
         ],
       },
       options: {
@@ -100,7 +104,7 @@ export function PredictionsPage() {
         },
       },
     }),
-    [],
+    [byHorizon],
   )
 
   const worldState = [
@@ -110,7 +114,9 @@ export function PredictionsPage() {
     { title: 'Sentiment', value: posShare === undefined ? 'Unrated' : posShare >= 55 ? 'Positive' : posShare <= 45 ? 'Negative' : 'Neutral', sub: posShare === undefined ? 'Feed has no sentiment scores' : `${posShare}% positive headlines`, heat: posShare ?? 50, sample: false },
     { title: 'Risk Climate', value: mix.Elevated > 30 ? 'Fragile' : mix.Elevated > 15 ? 'Watch' : 'Stable', sub: `${mix.Elevated}% of names elevated`, heat: mix.Elevated * 2, sample: false },
     { title: 'Allocation Stance', value: stance, sub: 'From the elevated-volatility share', heat: mix.Elevated * 2, sample: false },
-    { title: 'Geo-Macro Pressure', value: 'Contained', sub: '34% pressure', heat: 34, sample: true },
+    macro?.score !== undefined
+      ? { title: 'Macro Pressure', value: macro.label ?? '--', sub: `${macro.score.toFixed(0)}% market stress`, heat: macro.score, sample: false }
+      : { title: 'Macro Pressure', value: '--', sub: macro?.reason ?? 'Waiting for market data', heat: 0, sample: false },
     { title: 'Sector Pulse', value: sectors[0]?.sector ?? '--', sub: sectors[0] ? `Most volatile · ${sectors[0].avgVol.toFixed(2)}% avg` : 'Waiting for sectors', heat: sectors[0] ? Math.min(100, sectors[0].avgVol * 30) : 0, sample: false },
   ]
 
@@ -140,16 +146,16 @@ export function PredictionsPage() {
 
       <div className="two-col">
         <div className="card">
-          <CardTitle icon="fa-compass" tag={<SampleTag detail="Conviction bars have no backend source yet. Posture is computed from the live regime mix." />}>Futures Compass</CardTitle>
-          {[['Near-Term Conviction', 72], ['Medium-Term Conviction', 61], ['Structural Conviction', 54]].map(([label, value]) => (
-            <div className="conviction" key={label}><span>{label}</span><Bar tone="teal" value={Number(value)} /><b>{value}%</b></div>
+          <CardTitle icon="fa-compass" tag={<span className="meta-badge" title="Direction is not modelled, so there are no conviction scores. The bars show the live volatility regime mix of the tracked stocks.">Regime mix</span>}>Futures Compass</CardTitle>
+          {([['Low-volatility share', mix.Low, 'green'], ['Moderate share', mix.Moderate, 'orange'], ['Elevated share', mix.Elevated, 'red']] as const).map(([label, value, tone]) => (
+            <div className="conviction" key={label}><span>{label}</span><Bar tone={tone} value={value} /><b>{value}%</b></div>
           ))}
           <div className="posture"><span className="stat-label">Risk posture</span><strong className={cx('posture-value', `posture-${posture.toLowerCase()}`)}>{posture}</strong></div>
           <div className="chip-row">
             <span className="chip">Sentiment {posShare === undefined ? 'n/a' : `${posShare}%`}</span>
             <span className="chip">Risk {mix.Elevated}%</span>
-            <span className="chip">Entropy 0.42 <SampleTag /></span>
-            <span className="chip">Geo 34% <SampleTag /></span>
+            <span className="chip" title="Spread of stocks across the three volatility regimes, 0 to 1">Entropy {entropy === undefined ? 'n/a' : entropy.toFixed(2)}</span>
+            <span className="chip" title="Market-wide stress composite from VIX, dollar, oil, rupee and US yields">Macro {macro?.score === undefined ? 'n/a' : `${macro.score.toFixed(0)}%`}</span>
           </div>
         </div>
         <div className="card">
@@ -182,8 +188,12 @@ export function PredictionsPage() {
       </div>
 
       <div className="card">
-        <CardTitle icon="fa-chart-column" tag={<SampleTag detail="Needs scored forecast history across horizons. The scorecard has too few scored forecasts so far." />}>AI Model Performance Across Timeframes</CardTitle>
-        <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={accuracyBuild} label="Range hit rate and forecast count by horizon" /></div>
+        <CardTitle icon="fa-chart-column" tag={<span className="muted">only the 5-day horizon is modelled</span>}>AI Model Performance Across Timeframes</CardTitle>
+        {byHorizon.length ? (
+          <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={accuracyBuild} label="Range hit rate and forecast count by horizon" /></div>
+        ) : (
+          <div className="empty-note" role="status">{intel.scorecard.loading ? 'Loading scorecard...' : 'No forecast has been scored yet. Hit rates appear once forecasts are 5 trading days old.'}</div>
+        )}
       </div>
 
       <div className="card">

@@ -26,9 +26,11 @@ from backend.app.contracts import (
     success_payload,
 )
 from backend.app.services import AppServices
+from backend.domain.alerts import AlertNotFound, AlertValidationError
 from backend.domain.market import normalize_symbol
 from backend.domain.predictions.volatility import SIGNAL as SIGNAL_NEUTRAL
 from backend.domain.portfolio.exceptions import PortfolioFeatureUnavailable
+from backend.routes.market_api import register_market_routes
 from backend.services.news_service import NewsService
 from backend.services.research_service import build_emotional_state_payload, build_futures_analysis_payload
 from backend.services.validation import (
@@ -132,6 +134,12 @@ def _news_article_dto(row: dict[str, Any]) -> NewsArticleDTO:
         url=row.get("url") or row.get("link"),
         published_at=row.get("published_at") or row.get("published"),
         source=row.get("source"),
+        image=row.get("image"),
+        sentiment=row.get("sentiment"),
+        sentiment_score=_float_or_none(row.get("sentiment_score")),
+        sentiment_method=row.get("sentiment_method"),
+        sector=row.get("sector"),
+        related_symbols=list(row.get("related_symbols") or []),
     )
 
 
@@ -182,7 +190,7 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
         authorization = request.headers.get("Authorization", "")
         is_authenticated_dashboard = (
             services.settings.require_auth
-            and request.path in {"/api/v1/dashboard", "/api/v1/dashboard/live"}
+            and request.path in {"/api/v1/dashboard", "/api/v1/dashboard/live", "/api/v1/alerts"}
             and authorization.lower().startswith("bearer ")
         )
         if not services.settings.require_auth or not (
@@ -342,7 +350,11 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
     def portfolio_lots():
         symbol = normalize_symbol(request.args.get("symbol")) if request.args.get("symbol") else None
         try:
-            payload = services.portfolio.lots(symbol=symbol, principal=current_user())
+            payload = services.portfolio.lots(
+                symbol=symbol,
+                principal=current_user(),
+                status="all" if request.args.get("status") == "all" else "open",
+            )
             return _raw_success(payload, provider=portfolio_provider, quality_status="portfolio_only")
         except PortfolioFeatureUnavailable as exc:
             return _portfolio_feature_unavailable_response(exc)
@@ -464,6 +476,15 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
     @blueprint.get("/api/v1/forecasts/volatility/scorecard")
     def volatility_scorecard():
         return _forecast_response(services.volatility.scorecard_payload())
+
+    @blueprint.get("/api/v1/forecasts/volatility/scorecard/history")
+    def volatility_scorecard_history():
+        bucket = request.args.get("bucket", "week")
+        return _forecast_response(services.volatility.scorecard_history_payload(bucket))
+
+    @blueprint.get("/api/v1/forecasts/volatility/summary/history")
+    def volatility_summary_history():
+        return _forecast_response(services.volatility.summary_history_payload())
 
     @blueprint.get("/api/v1/forecasts/volatility/<symbol>")
     def volatility_forecast_symbol(symbol: str):
@@ -727,11 +748,49 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
             quality_status="ok",
         )
 
+    def _alert_error(exc: Exception):
+        if isinstance(exc, AlertValidationError):
+            return jsonify(error_payload(str(exc), code="VALIDATION_ERROR")), 400
+        if isinstance(exc, AlertNotFound):
+            return jsonify(error_payload("Alert not found.", code="NOT_FOUND")), 404
+        services.logger.warning("alerts_request_failed error=%s", type(exc).__name__)
+        return jsonify(error_payload("Alerts are temporarily unavailable.", code="ALERTS_UNAVAILABLE")), 503
+
     @blueprint.get("/api/v1/alerts")
     def alerts():
-        payload = news_service.alerts()
-        meta = provenance(provider="local_alerts", fetched_at=payload.get("timestamp"), quality_status=_quality_from(payload))
+        payload = services.alerts.list_payload(current_user())
+        meta = provenance(provider="user_alerts", fetched_at=payload.get("timestamp"), quality_status="live" if payload["status"] == "ok" else "unavailable")
         return jsonify(success_payload(payload, provenance_meta=meta))
+
+    @blueprint.post("/api/v1/alerts")
+    def create_alert():
+        user = current_user()
+        if user is None:
+            return jsonify(error_payload("Sign-in is required.", code="AUTH_REQUIRED")), 401
+        try:
+            return _raw_success(services.alerts.create(user, request.get_json(silent=True)), provider="user_alerts", quality_status="live"), 201
+        except Exception as exc:
+            return _alert_error(exc)
+
+    @blueprint.put("/api/v1/alerts/<alert_id>")
+    def update_alert(alert_id: str):
+        user = current_user()
+        if user is None:
+            return jsonify(error_payload("Sign-in is required.", code="AUTH_REQUIRED")), 401
+        try:
+            return _raw_success(services.alerts.update(user, alert_id, request.get_json(silent=True)), provider="user_alerts", quality_status="live")
+        except Exception as exc:
+            return _alert_error(exc)
+
+    @blueprint.delete("/api/v1/alerts/<alert_id>")
+    def delete_alert(alert_id: str):
+        user = current_user()
+        if user is None:
+            return jsonify(error_payload("Sign-in is required.", code="AUTH_REQUIRED")), 401
+        try:
+            return _raw_success(services.alerts.delete(user, alert_id), provider="user_alerts", quality_status="live")
+        except Exception as exc:
+            return _alert_error(exc)
 
     @blueprint.get("/api/v1/research")
     def research():
@@ -815,4 +874,5 @@ def create_api_v1_blueprint(*, services: AppServices, news_service: NewsService)
         )
         return _raw_success(payload, provider="research_service", quality_status="unavailable")
 
+    register_market_routes(blueprint, services)
     return blueprint

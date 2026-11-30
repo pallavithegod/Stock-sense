@@ -3,7 +3,8 @@ import type { FormEvent, ReactNode } from 'react'
 import { API_BASE_URL } from '../../config/env'
 import { Bar, CardTitle, Empty, Loading, RegimeBadge, SampleTag, Stat } from '../../components/ui'
 import type { IntelRow } from '../../data/intel'
-import { SAMPLE_FUNDAMENTALS, SAMPLE_INTELLIGENCE } from '../../data/samples'
+import { SAMPLE_INTELLIGENCE } from '../../data/samples'
+import { useFundamentalsQuery } from '../../data/useMarket'
 import { useSymbolData } from '../../data/useIntel'
 import { cx, formatNumber, formatPercent } from '../../utils/format'
 import { formatRangePct } from '../../utils/rangeFormat'
@@ -152,6 +153,12 @@ export function ExecutionCard({ positions, rows, session }: { positions: Portfol
 }
 
 /* ───────── Capital intelligence ───────── */
+/** "#12 x 5, #14 x 3": the lots a sell consumed, oldest first (FIFO). */
+function matchedLots(gain: RealizedGain): string {
+  const list = Array.isArray(gain.matched_lots) ? (gain.matched_lots as Array<Record<string, unknown>>) : []
+  return list.length ? list.map((item) => `#${String(item.lot_id)} x ${formatNumber(item.quantity)}`).join(', ') : '--'
+}
+
 export function IntelligenceCards({ data }: { data: Record<string, unknown> | null | undefined }) {
   const forecast = asRecord(data?.forecast)
   const horizons = Object.entries(asRecord(forecast.horizons)).slice(0, 3)
@@ -161,7 +168,9 @@ export function IntelligenceCards({ data }: { data: Record<string, unknown> | nu
   const alerts = Array.isArray(governance.alerts) ? (governance.alerts as Array<Record<string, unknown>>) : []
   const S = SAMPLE_INTELLIGENCE
   const liveForecast = horizons.length > 0
-  const liveSurvival = survival.score !== undefined
+  const explain = asRecord(data?.explainability)
+  const reasons = Array.isArray(explain.reasons) && explain.reasons.length ? (explain.reasons as unknown[]).map(String) : S.explainability.reasons
+  const liveSurvival = typeof survival.score === 'number'
   const liveScore = scorecard.length > 0
   return (
     <div className="card">
@@ -171,7 +180,7 @@ export function IntelligenceCards({ data }: { data: Record<string, unknown> | nu
           <h4>Portfolio Forecast {liveForecast ? null : <SampleTag />}</h4>
           {liveForecast ? horizons.map(([label, raw]) => {
             const item = asRecord(raw)
-            return <dl className="kv" key={label}><dt>{label} expected</dt><dd>{formatNumber(item.expected_value)}</dd><dt>P05 / P95</dt><dd>{formatNumber(item.p05_value)} / {formatNumber(item.p95_value)}</dd></dl>
+            return <dl className="kv" key={label}><dt>{label} expected</dt><dd>{formatNumber(item.expected_value)}</dd><dt>P05 / P95</dt><dd>{formatNumber(item.p05_value)} / {formatNumber(item.p95_value)}</dd><dt>Range</dt><dd>{formatNumber(item.p05_pct)}% / +{formatNumber(item.p95_pct)}%</dd></dl>
           }) : (
             <dl className="kv"><dt>90D expected move</dt><dd>{S.forecast.expectedMove90}%</dd><dt>30D P05 / P95</dt><dd>{S.forecast.p05_30}% / {S.forecast.p95_30}%</dd><dt>1Y P05 / P95</dt><dd>{S.forecast.p05_1y}% / {S.forecast.p95_1y}%</dd><dt>Survival (90D)</dt><dd>{S.forecast.survival90}%</dd><dt>Drawdown risk</dt><dd>{S.forecast.drawdownRisk}%</dd></dl>
           )}
@@ -180,7 +189,7 @@ export function IntelligenceCards({ data }: { data: Record<string, unknown> | nu
           <h4>Survival + Governance {liveSurvival ? null : <SampleTag />}</h4>
           <dl className="kv">
             <dt>Survival score</dt><dd>{liveSurvival ? formatNumber(survival.score) : S.survival.score}/100</dd>
-            <dt>Capital depletion</dt><dd>{liveSurvival ? formatNumber(survival.depletion_probability ?? survival.capital_depletion_probability) : `${S.survival.depletion}%`}</dd>
+            <dt>Capital depletion</dt><dd>{liveSurvival ? `${formatNumber(survival.depletion_probability ?? survival.capital_depletion_probability)}%` : `${S.survival.depletion}%`}</dd>
             <dt>Drift status</dt><dd>{liveSurvival ? String(asRecord(data?.drift).status ?? '--') : S.survival.drift}</dd>
             <dt>Worst stress</dt><dd>{liveSurvival ? String(survival.worst_scenario ?? '--') : `${S.survival.worstScenario} (${S.survival.worstDrawdown}%)`}</dd>
             <dt>Governance</dt><dd>{governance.status ? String(governance.status) : S.survival.governance}</dd>
@@ -195,10 +204,10 @@ export function IntelligenceCards({ data }: { data: Record<string, unknown> | nu
           </table>
         </section>
         <section className="sub-card">
-          <h4>Explainability {data?.explainability ? null : <SampleTag />}</h4>
+          <h4>Explainability {liveSurvival ? null : <SampleTag />}</h4>
           <dl className="kv"><dt>Recommended stance</dt><dd>{String(asRecord(data?.explainability).stance ?? S.explainability.stance)}</dd></dl>
-          <ul className="reason-list">{S.explainability.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-          <div className="chip-row">{(alerts.length ? alerts.slice(0, 3).map((a) => String(a.severity ?? a.message ?? 'Alert')) : S.explainability.alerts).map((label) => <span className="chip" key={label}>{label}</span>)}</div>
+          <ul className="reason-list">{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+          <div className="chip-row">{(alerts.length ? alerts.slice(0, 3).map((a) => String(a.severity ?? a.message ?? 'Alert')) : liveSurvival ? ['No alerts'] : S.explainability.alerts).map((label) => <span className="chip" key={label}>{label}</span>)}</div>
         </section>
       </div>
     </div>
@@ -307,13 +316,17 @@ export function HoldingDetail({ position, row, lots, realized, taxSummary, secto
 }) {
   const symbol = position.symbol
   const data = useSymbolData(norm(symbol))
+  const fundamentalsQuery = useFundamentalsQuery(norm(symbol))
+  const fundamentals = fundamentalsQuery.data?.data
+  const fundamentalsOk = fundamentals?.status === 'ok'
+  const fund = (value: number | null | undefined, digits = 2) => (value == null ? '--' : value.toFixed(digits))
   const [tab, setTab] = useState<'summary' | 'pnl' | 'fundamental' | 'technical' | 'news'>('summary')
   const [more, setMore] = useState(6)
   const bars = useMemo(() => data.history.data?.data.prices ?? [], [data.history.data])
   const closes = useMemo(() => closesOf(bars), [bars])
   const range = yearRange(bars)
   const last = bars[bars.length - 1]
-  const mine = (lots.data?.data ?? []).filter((lot) => !lot.symbol || norm(String(lot.symbol)) === norm(symbol))
+  const mine = (lots.data?.data ?? []).filter((lot) => (!lot.symbol || norm(String(lot.symbol)) === norm(symbol)) && String(lot.lot_status ?? '') !== 'CLOSED')
   const dates = mine.map(lotDate).filter((date) => date !== '--').sort()
   const remaining = mine.map((lot) => daysHeld(lotDate(lot))).filter((d): d is number => d !== undefined).map((d) => Math.max(0, 365 - d))
   const gains = realized.data?.data ?? []
@@ -352,27 +365,28 @@ export function HoldingDetail({ position, row, lots, realized, taxSummary, secto
           </dl>
           <h4 className="sub-title">Purchase Ledger ({mine.length})</h4>
           <div className="table-wrap"><table className="data-table"><thead><tr><th>Buy date</th><th>Lot</th><th>Open qty</th><th>Buy price</th><th>Status</th></tr></thead>
-            <tbody>{mine.slice(0, 12).map((lot) => <tr key={String(lotId(lot))}><td>{lotDate(lot)}</td><td>{String(lotId(lot))}</td><td>{formatNumber(lotQuantity(lot))}</td><td>₹{formatNumber(lotPrice(lot))}</td><td>{String(lot.status ?? 'OPEN').toUpperCase()}</td></tr>)}
+            <tbody>{mine.slice(0, 12).map((lot) => <tr key={String(lotId(lot))}><td>{lotDate(lot)}</td><td>{String(lotId(lot))}</td><td>{formatNumber(lotQuantity(lot))}</td><td>{formatNumber(lot.sold_quantity)}</td><td>₹{formatNumber(lotPrice(lot))}</td><td>{String(lot.lot_status ?? lot.status ?? 'OPEN').toUpperCase()}</td></tr>)}
               {!mine.length ? <tr><td className="table-note" colSpan={5}>{lots.loading ? 'Loading lots...' : 'No open lots.'}</td></tr> : null}</tbody></table></div>
           <h4 className="sub-title">Realised Sell Journal ({gains.length})</h4>
-          <div className="table-wrap"><table className="data-table"><thead><tr><th>Date</th><th>Qty</th><th>Sell price</th><th>STCG</th><th>LTCG</th><th>Total</th></tr></thead>
-            <tbody>{gains.slice(0, more).map((gain, index) => <tr key={index}><td>{String(gain.sell_date ?? '--').slice(0, 10)}</td><td>{formatNumber(gain.quantity)}</td><td>₹{formatNumber(gain.sell_price)}</td><td>{formatNumber(gain.realized_stcg)}</td><td>{formatNumber(gain.realized_ltcg)}</td><td className={(gainValue(gain) ?? 0) >= 0 ? 'chg-g' : 'chg-r'}>{formatNumber(gainValue(gain))}</td></tr>)}
-              {!gains.length ? <tr><td className="table-note" colSpan={6}>{realized.loading ? 'Loading journal...' : 'No sells recorded yet.'}</td></tr> : null}</tbody></table></div>
+          <div className="table-wrap"><table className="data-table"><thead><tr><th>Date</th><th>Qty</th><th>Sell price</th><th>STCG</th><th>LTCG</th><th>Total</th><th>Matched lots</th></tr></thead>
+            <tbody>{gains.slice(0, more).map((gain, index) => <tr key={index}><td>{String(gain.sell_date ?? '--').slice(0, 10)}</td><td>{formatNumber(gain.quantity)}</td><td>₹{formatNumber(gain.sell_price)}</td><td>{formatNumber(gain.realized_stcg)}</td><td>{formatNumber(gain.realized_ltcg)}</td><td className={(gainValue(gain) ?? 0) >= 0 ? 'chg-g' : 'chg-r'}>{formatNumber(gainValue(gain))}</td><td>{matchedLots(gain)}</td></tr>)}
+              {!gains.length ? <tr><td className="table-note" colSpan={7}>{realized.loading ? 'Loading journal...' : 'No sells recorded yet.'}</td></tr> : null}</tbody></table></div>
           {gains.length > more ? <button className="btn btn--sm" onClick={() => setMore((n) => n + 6)} type="button">Load more</button> : null}
         </>
       ) : null}
 
       {tab === 'fundamental' ? (
-        <>
-          <p className="panel-note"><SampleTag detail="No fundamentals endpoint yet." /> Fundamentals are sample values until a data source is connected.</p>
-          <dl className="kv kv--cols">
-            <dt>P/E</dt><dd>{SAMPLE_FUNDAMENTALS.pe}</dd><dt>P/B</dt><dd>{SAMPLE_FUNDAMENTALS.pb}</dd><dt>ROCE</dt><dd>{SAMPLE_FUNDAMENTALS.roce}%</dd>
-            <dt>D/E</dt><dd>{SAMPLE_FUNDAMENTALS.de}</dd><dt>Dividend yield</dt><dd>{SAMPLE_FUNDAMENTALS.yield}%</dd><dt>Market cap</dt><dd>{SAMPLE_FUNDAMENTALS.marketCap}</dd>
-            <dt>ROE</dt><dd>{SAMPLE_FUNDAMENTALS.roe}%</dd><dt>Face value</dt><dd>₹{SAMPLE_FUNDAMENTALS.faceValue}</dd>
-          </dl>
-        </>
+        fundamentalsOk ? (
+          <>
+            <dl className="kv kv--cols">
+              <dt>P/E</dt><dd>{fund(fundamentals?.pe)}</dd><dt>P/B</dt><dd>{fund(fundamentals?.pb)}</dd><dt>ROCE</dt><dd>n/a</dd>
+              <dt>D/E</dt><dd>{fund(fundamentals?.debt_to_equity)}</dd><dt>Dividend yield</dt><dd>{fundamentals?.dividend_yield == null ? '--' : `${fund(fundamentals.dividend_yield)}%`}</dd><dt>Market cap</dt><dd>{fundamentals?.market_cap_label ?? '--'}</dd>
+              <dt>ROE</dt><dd>{fundamentals?.roe == null ? '--' : `${fund(fundamentals.roe)}%`}</dd><dt>Face value</dt><dd>n/a</dd><dt>EPS</dt><dd>{fundamentals?.eps == null ? '--' : `₹${fund(fundamentals.eps)}`}</dd>
+            </dl>
+            <p className="panel-note">From Yahoo Finance. ROCE and face value are not published for Indian listings there, so they stay n/a.</p>
+          </>
+        ) : <Loading>{fundamentalsQuery.loading ? 'Loading fundamentals...' : fundamentals?.reason ?? fundamentalsQuery.error ?? 'Fundamentals are unavailable right now.'}</Loading>
       ) : null}
-
       {tab === 'technical' ? (
         <dl className="kv kv--cols">
           <dt>RSI (14)</dt><dd>{rsiValue ? `${rsiValue.toFixed(1)} · ${rsiLabel(rsiValue)}` : '--'}</dd>
@@ -476,9 +490,9 @@ export function LotsModal({ symbol, lots, form, onChange, onClose, onSubmit, sav
   const safe = Math.min(page, pages - 1)
   return (
     <Modal onClose={onClose} title={`Purchase Lots · ${symbol}`}>
-      <div className="table-wrap"><table className="data-table"><thead><tr><th>Lot</th><th>Buy date</th><th>Open qty</th><th>Price</th><th>Status</th></tr></thead>
-        <tbody>{list.slice(safe * 8, safe * 8 + 8).map((lot) => <tr key={String(lotId(lot))}><td>{String(lotId(lot))}</td><td>{lotDate(lot)}</td><td>{formatNumber(lotQuantity(lot))}</td><td>₹{formatNumber(lotPrice(lot))}</td><td>{String(lot.status ?? 'OPEN').toUpperCase()}</td></tr>)}
-          {!list.length ? <tr><td className="table-note" colSpan={5}>{lots.loading ? 'Loading lots...' : 'No open lots.'}</td></tr> : null}</tbody></table></div>
+      <div className="table-wrap"><table className="data-table"><thead><tr><th>Lot</th><th>Buy date</th><th>Open qty</th><th>Sold qty</th><th>Price</th><th>Status</th></tr></thead>
+        <tbody>{list.slice(safe * 8, safe * 8 + 8).map((lot) => <tr key={String(lotId(lot))}><td>{String(lotId(lot))}</td><td>{lotDate(lot)}</td><td>{formatNumber(lotQuantity(lot))}</td><td>{formatNumber(lot.sold_quantity)}</td><td>₹{formatNumber(lotPrice(lot))}</td><td>{String(lot.lot_status ?? lot.status ?? 'OPEN').toUpperCase()}</td></tr>)}
+          {!list.length ? <tr><td className="table-note" colSpan={6}>{lots.loading ? 'Loading lots...' : 'No lots.'}</td></tr> : null}</tbody></table></div>
       <div className="pager"><button className="btn btn--sm" disabled={safe === 0} onClick={() => setPage(safe - 1)} type="button">Previous</button><span>Page {safe + 1} of {pages} · {list.length} lots</span><button className="btn btn--sm" disabled={safe >= pages - 1} onClick={() => setPage(safe + 1)} type="button">Next</button></div>
       <h4 className="sub-title">Add New Lot (records a buy)</h4>
       <form className="form-grid" onSubmit={onSubmit}>

@@ -1,17 +1,15 @@
 import { useCallback, useMemo } from 'react'
 import { ChartCanvas } from '../components/ChartCanvas'
 import { GlobalSearch } from '../components/GlobalSearch'
-import { Bar, CardTitle, Loading, PageHeader, RegimeBadge, SampleTag } from '../components/ui'
-import { ENGINE_SAMPLES } from '../data/samples'
-import type { EngineSample } from '../data/samples'
+import { Bar, CardTitle, Loading, PageHeader, RegimeBadge } from '../components/ui'
 import { useIntel, useSymbolData } from '../data/useIntel'
+import { useEnginesQuery } from '../data/useMarket'
 import { useSelection } from '../state/SelectionContext'
 import { cx, formatNumber } from '../utils/format'
 import { formatRangePct, formatRangePrice } from '../utils/rangeFormat'
-import { closesOf, lastMoveZ, momentum, volumeRatio } from '../utils/technicals'
-import type { Regime } from '../data/intel'
+import type { EngineStatus } from '../types/market'
 
-const STATUS_TONE: Record<EngineSample['status'], string> = {
+const STATUS_TONE: Record<EngineStatus, string> = {
   NOMINAL: 'ok',
   OK: 'ok',
   SAFE: 'ok',
@@ -20,9 +18,7 @@ const STATUS_TONE: Record<EngineSample['status'], string> = {
   UNKNOWN: 'mute',
 }
 
-const REGIME_STATUS: Record<Regime, EngineSample['status']> = { Low: 'OK', Moderate: 'CAUTION', Elevated: 'WARNING' }
 
-type Engine = { name: string; value: string; status: EngineSample['status']; live: boolean }
 
 export function AnalyticsPage() {
   const { focusSymbol, setFocusSymbol, openAnalysis } = useSelection()
@@ -30,42 +26,11 @@ export function AnalyticsPage() {
   const data = useSymbolData(focusSymbol, { news: false })
   const row = intel.rows.find((item) => item.symbol === focusSymbol)
   const entry = intel.directory.get(focusSymbol)
-  const bars = useMemo(() => data.history.data?.data.prices ?? [], [data.history.data])
-  const closes = useMemo(() => closesOf(bars), [bars])
-  const scored = (data.forecast.data?.data.history ?? []).filter((item) => item.outcome)
-
-  const engines = useMemo<Engine[]>(() => {
-    const mom = momentum(closes)
-    const vr = volumeRatio(bars)
-    const z = lastMoveZ(closes)
-    const ratios = scored
-      .map((item) => (item.outcome ? item.outcome.realized_volatility_pct / item.expected_volatility_pct : NaN))
-      .filter((value) => Number.isFinite(value))
-    const drift = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : undefined
-    return ENGINE_SAMPLES.map((engine) => {
-      switch (engine.live) {
-        case 'regime':
-          return row ? { name: engine.name, value: row.regime, status: REGIME_STATUS[row.regime], live: true } : { ...engine, live: false }
-        case 'volcluster':
-          return row ? { name: engine.name, value: `${row.annVol.toFixed(1)}% ann.`, status: REGIME_STATUS[row.regime], live: true } : { ...engine, live: false }
-        case 'momentum':
-          return mom !== undefined ? { name: engine.name, value: `${mom >= 0 ? '+' : ''}${mom.toFixed(1)}% 20D`, status: 'NOMINAL', live: true } : { ...engine, live: false }
-        case 'volume':
-          return vr !== undefined ? { name: engine.name, value: `${vr.toFixed(2)}x avg`, status: vr > 2 ? 'CAUTION' : 'OK', live: true } : { ...engine, live: false }
-        case 'drift':
-          return drift !== undefined
-            ? { name: engine.name, value: `${drift.toFixed(2)}x`, status: drift > 1.25 || drift < 0.8 ? 'CAUTION' : 'OK', live: true }
-            : { ...engine, value: 'Pending', live: false }
-        case 'anomaly':
-          return z !== undefined
-            ? { name: engine.name, value: `z ${z.toFixed(1)}`, status: Math.abs(z) > 3 ? 'WARNING' : Math.abs(z) > 2 ? 'CAUTION' : 'SAFE', live: true }
-            : { ...engine, live: false }
-        default:
-          return { name: engine.name, value: engine.value, status: engine.status, live: false }
-      }
-    })
-  }, [bars, closes, row, scored])
-  const liveCount = engines.filter((engine) => engine.live).length
+  const enginesQuery = useEnginesQuery(focusSymbol)
+  const enginesPayload = enginesQuery.data?.data
+  const engines = useMemo(() => enginesPayload?.engines ?? [], [enginesPayload])
+  const liveCount = engines.filter((engine) => engine.kind !== 'not_modelled' && engine.value !== '--' && engine.value !== 'Pending').length
+  const notModelled = engines.filter((engine) => engine.kind === 'not_modelled').length
 
   const coneBuild = useCallback(
     () => {
@@ -108,7 +73,7 @@ export function AnalyticsPage() {
     <>
       <PageHeader
         title="AI Intelligence Cockpit"
-        subtitle="Engine-by-engine view for one stock. Engines marked Sample have no backend source yet."
+        subtitle="Engine-by-engine view for one stock. Engines marked no model have no model that passes the release gate, so nothing is published for them."
         actions={<GlobalSearch onSelect={(stock) => setFocusSymbol(stock.symbol)} placeholder="Pick a stock..." />}
       />
 
@@ -136,7 +101,7 @@ export function AnalyticsPage() {
       </div>
 
       <div className="card">
-        <CardTitle icon="fa-atom" tag={<span className="muted">{liveCount} live · {engines.length - liveCount} sample</span>}>NEXUS Neural Layers · 28 Engines</CardTitle>
+        <CardTitle icon="fa-atom" tag={<span className="muted">{liveCount} computed · {notModelled} not modelled</span>}>NEXUS Neural Layers · 28 Engines</CardTitle>
         <div className="engine-grid">
           {engines.map((engine) => (
             <div className={cx('engine', `engine--${STATUS_TONE[engine.status]}`)} key={engine.name}>
@@ -144,7 +109,7 @@ export function AnalyticsPage() {
               <strong className="engine-value">{engine.value}</strong>
               <span className="engine-foot">
                 <span className="engine-status">{engine.status}</span>
-                {engine.live ? <span className="live-dot" title="Computed from live data" /> : <SampleTag />}
+                {engine.kind === 'not_modelled' ? <span className="muted" title={engine.detail}>no model</span> : engine.value === '--' || engine.value === 'Pending' ? <span className="muted" title={engine.detail}>no data</span> : <span className="live-dot" title={engine.detail} />}
               </span>
             </div>
           ))}
@@ -153,7 +118,7 @@ export function AnalyticsPage() {
 
       <div className="two-col two-col--wide-left">
         <div className="card">
-          <CardTitle icon="fa-chart-area" tag={row ? <span className="meta-badge">Estimated</span> : <SampleTag />}>Predictive Probability Cone</CardTitle>
+          <CardTitle icon="fa-chart-area" tag={row ? <span className="meta-badge">Estimated</span> : undefined}>Predictive Probability Cone</CardTitle>
           {row ? (
             <>
               <div className="chart-container" style={{ height: 260 }}><ChartCanvas build={coneBuild} label={`${focusSymbol} probability cone`} /></div>

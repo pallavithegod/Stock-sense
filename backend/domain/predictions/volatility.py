@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from backend.ml.forecasting import MODEL_VERSION, scorecard
@@ -211,4 +211,130 @@ class VolatilityForecastService:
             _logger.warning("volatility_scorecard_read_failed error=%s", type(exc).__name__)
             return self._unavailable("The forecast store could not be read.")
         board = scorecard(rows)
-        return {"status": board["verdict"], "model_version": MODEL_VERSION, **board, "disclaimer": DISCLAIMER}
+        return {
+            "status": board["verdict"],
+            "model_version": MODEL_VERSION,
+            **board,
+            "by_horizon": _by_horizon(rows),
+            "disclaimer": DISCLAIMER,
+        }
+
+    def _window(self, days: int) -> list[dict[str, Any]]:
+        since = (self._now().date() - timedelta(days=days)).isoformat()
+        return self.store.read_since(since)
+
+    def scorecard_history_payload(self, bucket: str = "week", *, days: int = 400) -> dict[str, Any]:
+        """Mean forecast vs mean realised 5-day volatility per week or month of the forecast date."""
+        if (blocked := self._guard()) is not None:
+            return blocked
+        bucket = "month" if bucket == "month" else "week"
+        try:
+            rows = [r for r in self._window(days) if r.get("realized_vol") is not None]
+        except Exception as exc:
+            _logger.warning("volatility_history_read_failed error=%s", type(exc).__name__)
+            return self._unavailable("The forecast store could not be read.")
+        points = _bucketed(rows, bucket)
+        if not points:
+            return {
+                "status": "no_data",
+                "bucket": bucket,
+                "reason": "No forecast has been scored yet. A forecast is scored once its 5 trading days have passed.",
+                "points": [],
+                "disclaimer": DISCLAIMER,
+            }
+        return {
+            "status": "ok",
+            "bucket": bucket,
+            "unit": "percent over the forecast horizon",
+            "points": points,
+            "disclaimer": DISCLAIMER,
+        }
+
+    def summary_history_payload(self, *, days: int = 120) -> dict[str, Any]:
+        """Per forecast date: median annualised volatility and the spread between stocks."""
+        if (blocked := self._guard()) is not None:
+            return blocked
+        try:
+            rows = self._window(days)
+        except Exception as exc:
+            _logger.warning("volatility_history_read_failed error=%s", type(exc).__name__)
+            return self._unavailable("The forecast store could not be read.")
+        by_date: dict[str, list[float]] = {}
+        for row in rows:
+            try:
+                horizon = int(row["horizon_days"])
+                annual = float(row["vol_forecast"]) * math.sqrt(252.0 / horizon) * 100.0
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                continue
+            if math.isfinite(annual):
+                by_date.setdefault(str(row["as_of_date"])[:10], []).append(annual)
+        points = []
+        for as_of in sorted(by_date):
+            values = sorted(by_date[as_of])
+            points.append(
+                {
+                    "as_of_date": as_of,
+                    "median_annualized_vol_pct": round(_quantile(values, 0.5), 2),
+                    "spread_pct": round(_quantile(values, 0.75) - _quantile(values, 0.25), 2),
+                    "stocks": len(values),
+                }
+            )
+        if not points:
+            return {"status": "no_data", "reason": "No forecasts have been published yet.", "points": [], "disclaimer": DISCLAIMER}
+        return {"status": "ok", "points": points, "disclaimer": DISCLAIMER}
+
+
+def _quantile(sorted_values: list[float], q: float) -> float:
+    if not sorted_values:
+        return float("nan")
+    position = q * (len(sorted_values) - 1)
+    lower = int(math.floor(position))
+    upper = min(lower + 1, len(sorted_values) - 1)
+    return sorted_values[lower] + (sorted_values[upper] - sorted_values[lower]) * (position - lower)
+
+
+def _by_horizon(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Scorecard split by forecast horizon. Only the 5-day horizon exists today."""
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        if row.get("realized_vol") is None:
+            continue
+        groups.setdefault(int(row["horizon_days"]), []).append(row)
+    return [
+        {
+            "horizon_days": horizon,
+            "label": f"{horizon}D",
+            "scored_forecasts": len(group),
+            "observed_80": sum(1 for r in group if r.get("inside_80")) / len(group),
+            "observed_90": sum(1 for r in group if r.get("inside_90")) / len(group),
+        }
+        for horizon, group in sorted(groups.items())
+    ]
+
+
+def _bucketed(rows: list[dict[str, Any]], bucket: str) -> list[dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        try:
+            as_of = date.fromisoformat(str(row["as_of_date"])[:10])
+            forecast = float(row["vol_forecast"]) * 100.0
+            realised = float(row["realized_vol"]) * 100.0
+        except (KeyError, TypeError, ValueError):
+            continue
+        if bucket == "month":
+            key, label = as_of.strftime("%Y-%m"), as_of.strftime("%b %Y")
+        else:
+            monday = as_of - timedelta(days=as_of.weekday())
+            key, label = monday.isoformat(), monday.strftime("%d %b")
+        group = groups.setdefault(key, {"label": label, "values": []})
+        group["values"].append((forecast, realised))
+    return [
+        {
+            "bucket": key,
+            "label": group["label"],
+            "forecast_vol_pct": round(sum(f for f, _ in group["values"]) / len(group["values"]), 3),
+            "realised_vol_pct": round(sum(r for _, r in group["values"]) / len(group["values"]), 3),
+            "forecasts": len(group["values"]),
+        }
+        for key, group in sorted(groups.items())
+    ]

@@ -67,6 +67,7 @@ export function NewsPage() {
           })}
         </div>
         {!ratedCount && articles.length ? <p className="panel-note">The live feed returns headlines without sentiment scores, so articles show as Unrated.</p> : null}
+        {ratedCount ? <p className="panel-note">Sentiment is a keyword score of each headline (good and bad news words). It is a coarse measure, not a language-model reading, and headlines with no signal words count as neutral.</p> : null}
       </div>
 
       <div className="card">

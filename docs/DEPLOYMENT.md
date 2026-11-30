@@ -103,6 +103,7 @@ Go to your service → **Environment** tab → add each of these:
 | `ALPHA_VANTAGE_API_KEY` | https://www.alphavantage.co/support/#api-key (free) |
 | `FINNHUB_API_KEY` | https://finnhub.io (free) |
 | `GNEWS_API_KEY` | https://gnews.io (free, 100 req/day) |
+| `FRED_API_KEY` | https://fred.stlouisfed.org/docs/api/api_key.html (free). Powers the US Fed, ECB, BoE and BoJ policy rates on the Dashboard. |
 
 > yfinance (the primary source) needs **no API key** at all.
 
@@ -194,6 +195,7 @@ Render auto-deploys when you push to `main`. Every `git push` triggers a fresh D
 | `SUPABASE_SECRET_KEY` | Only if using Supabase | ✅ Always |
 | `ALPHA_VANTAGE_API_KEY` | Optional | ✅ Always |
 | `GNEWS_API_KEY` | Optional | ✅ Always |
+| `FRED_API_KEY` | Optional | ✅ Always |
 | `FINNHUB_API_KEY` | Optional | ✅ Always |
 | `DEMO_WRITE_TOKEN` | Optional | ✅ Always |
 

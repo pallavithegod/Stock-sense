@@ -154,6 +154,12 @@ class NewsArticleDTO(ContractModel):
     url: str | None = None
     published_at: str | None = None
     source: str | None = None
+    image: str | None = None
+    sentiment: str | None = None
+    sentiment_score: float | None = None
+    sentiment_method: str | None = None
+    sector: str | None = None
+    related_symbols: list[str] = Field(default_factory=list)
 
 
 class NewsDTO(ContractModel):

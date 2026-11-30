@@ -67,6 +67,7 @@ export type ScorecardPayload = {
     nominal_90: number
     observed_90: number
   }
+  by_horizon?: Array<{ horizon_days: number; label: string; scored_forecasts: number; observed_80: number; observed_90: number }>
   qlike?: {
     model: number
     ewma: number

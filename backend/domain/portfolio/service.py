@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from backend.db import apply_migrations, connect
 from backend.domain.portfolio.exceptions import PortfolioFeatureUnavailable
@@ -546,10 +546,23 @@ class SQLitePortfolioRepository:
         )
 
 
+def _with_lot_status(row: dict[str, Any]) -> dict[str, Any]:
+    try:
+        original = float(row.get("original_quantity") or 0)
+        remaining = float(row.get("remaining_quantity") or 0)
+    except (TypeError, ValueError):
+        return row
+    sold = max(0.0, original - remaining)
+    status = "CLOSED" if remaining <= 0 else ("PARTIAL" if sold > 0 else "OPEN")
+    return {**row, "sold_quantity": round(sold, 6), "lot_status": status}
+
+
 class PortfolioService:
     def __init__(self, *, repository: PortfolioRepository, market_service: MarketService):
         self.repository = repository
         self.market_service = market_service
+        #: Optional ``holdings -> risk layers | None``; set by the app factory.
+        self.risk_analyzer: Callable[[list[dict[str, Any]]], dict[str, Any] | None] | None = None
 
     @property
     def db_path(self) -> Path:
@@ -607,12 +620,43 @@ class PortfolioService:
         self.repository.delete_portfolio_position(base_symbol, principal)
         return {"status": "deleted"}
 
-    def lots(self, symbol: str | None = None, principal: AuthenticatedUser | None = None) -> dict[str, Any]:
-        rows = self.repository.get_portfolio_lots(symbol=symbol, principal=principal)
-        return {"status": "ok", "data": rows, "count": len(rows), "total": len(rows)}
+    def lots(
+        self,
+        symbol: str | None = None,
+        principal: AuthenticatedUser | None = None,
+        *,
+        status: str = "open",
+    ) -> dict[str, Any]:
+        """Purchase lots. ``status="all"`` also returns PARTIAL and CLOSED lots.
+
+        Each lot carries ``sold_quantity`` (original minus remaining) and ``lot_status``
+        (OPEN, PARTIAL or CLOSED), derived from the ledger and never stored separately.
+        """
+        rows = self.repository.get_portfolio_lots(symbol=symbol, only_open=status != "all", principal=principal)
+        rows = [_with_lot_status(row) for row in rows]
+        return {"status": "ok", "data": rows, "count": len(rows), "total": len(rows), "lot_filter": "all" if status == "all" else "open"}
 
     def realized_gains(self, symbol: str | None = None, principal: AuthenticatedUser | None = None) -> dict[str, Any]:
+        """Realised gains, one row per matched lot. Each row also names every lot its sell consumed."""
         rows = self.repository.get_realized_gains(symbol=symbol, principal=principal)
+        matched: dict[Any, list[dict[str, Any]]] = {}
+        for row in rows:
+            matched.setdefault(row.get("sell_txn_id"), []).append(
+                {
+                    "lot_id": row.get("lot_id"),
+                    "quantity": row.get("quantity"),
+                    "buy_price": row.get("buy_price"),
+                    "gain": row.get("realized_gain"),
+                }
+            )
+        rows = [
+            {
+                **row,
+                "matched_lots": matched.get(row.get("sell_txn_id"), []),
+                "sold_qty": sum(float(m["quantity"] or 0) for m in matched.get(row.get("sell_txn_id"), [])),
+            }
+            for row in rows
+        ]
         return {"status": "ok", "data": rows, "count": len(rows), "total": len(rows)}
 
     def tax_summary(self, principal: AuthenticatedUser | None = None) -> dict[str, Any]:
@@ -624,7 +668,7 @@ class PortfolioService:
             "data": {
                 "symbol": symbol,
                 "open_lots": self.repository.get_portfolio_lots(symbol=symbol, principal=principal),
-                "all_lots": self.repository.get_portfolio_lots(symbol=symbol, principal=principal),
+                "all_lots": [_with_lot_status(row) for row in self.repository.get_portfolio_lots(symbol=symbol, only_open=False, principal=principal)],
                 "near_ltcg": [],
                 "fy_summary": self.repository.get_financial_year_realized_summary(principal=principal),
             },
@@ -742,6 +786,15 @@ class PortfolioService:
         total_value = float(intelligence["account_metrics"].get("total_value") or 0)
         position_count = len(intelligence["positions"])
         generated_at = datetime.now().isoformat()
+        layers = self._stub_layers(intelligence, total_value, position_count, generated_at)
+        analysis = self.risk_analyzer(intelligence["positions"]) if self.risk_analyzer and position_count else None
+        if analysis:
+            layers.update({key: analysis[key] for key in ("forecast", "survival", "drift", "governance", "explainability", "scorecard", "backtesting")})
+            layers["risk_analysis"] = {k: analysis[k] for k in ("positions_analyzed", "positions_skipped", "portfolio_value", "daily_volatility_pct", "note")}
+            layers["data_quality"] = "stored_forecast"
+        return layers
+
+    def _stub_layers(self, intelligence: dict[str, Any], total_value: float, position_count: int, generated_at: str) -> dict[str, Any]:
         return {
             "generated_at": generated_at,
             "data_quality": "portfolio_only",

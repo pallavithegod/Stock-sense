@@ -104,7 +104,8 @@ export async function deletePortfolioPosition(symbol: string, options?: RequestO
 }
 
 export async function getPortfolioLots(symbol?: string, options?: RequestOptions) {
-  const query = symbol ? `?symbol=${encodeURIComponent(symbol)}&only_open=1` : '?only_open=1'
+  // status=all also returns PARTIAL and CLOSED lots; the views filter what they need.
+  const query = symbol ? `?symbol=${encodeURIComponent(symbol)}&status=all` : '?status=all'
   const payload = await apiClient.get<PortfolioEnvelope<PortfolioLot[]> | Record<string, unknown>>(
     `/portfolio/lots${query}`,
     { timeoutMs: 20000, ...options },

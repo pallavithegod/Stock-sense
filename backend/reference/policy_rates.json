@@ -1,0 +1,9 @@
+{
+  "_comment": "Hand-maintained policy rates that no free API provides. Edit rate, as_of (YYYY-MM-DD) and trend (Hike, Cut or Hold) after each RBI MPC decision. A null rate hides the card row.",
+  "RBI Repo": {
+    "rate": null,
+    "as_of": null,
+    "trend": null,
+    "source": "RBI monetary policy statement (rbi.org.in)"
+  }
+}

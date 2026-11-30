@@ -2,11 +2,11 @@ import { useCallback, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ChartCanvas } from '../components/ChartCanvas'
 import { GlobalSearch } from '../components/GlobalSearch'
-import { Bar, CardTitle, Loading, RegimeBadge, SampleTag } from '../components/ui'
+import { Bar, CardTitle, Loading, RegimeBadge } from '../components/ui'
 import { REGIMES, regimeMix, sectorVolatility } from '../data/intel'
 import type { IntelRow } from '../data/intel'
 import type { StockBar } from '../types/stock'
-import { SAMPLE_CORRELATED } from '../data/samples'
+import { useCorrelationsQuery } from '../data/useMarket'
 import { useIntel, useSymbolData } from '../data/useIntel'
 import { useSelection } from '../state/SelectionContext'
 import { cx, formatNumber, formatPercent, formatRate } from '../utils/format'
@@ -89,6 +89,9 @@ export function ResearchPage() {
   const articles = data.news.data?.articles ?? []
   const session = marketSession()
   const hitRate = intel.scorecard.data?.data.coverage?.observed_80
+  const scoredCount = intel.scorecard.data?.data.scored_forecasts
+  const correlations = useCorrelationsQuery(focusSymbol)
+  const correlated = correlations.data?.data.top ?? []
   const watched = watchlist.includes(focusSymbol)
   const rated = articles.map(sentimentOf).filter((item) => item !== 'unrated')
   const mood = !rated.length ? 'UNRATED' : rated.filter((item) => item === 'positive').length > rated.filter((item) => item === 'negative').length ? 'POSITIVE' : rated.filter((item) => item === 'negative').length > rated.filter((item) => item === 'positive').length ? 'NEGATIVE' : 'NEUTRAL'
@@ -157,8 +160,8 @@ export function ResearchPage() {
             )) : <div className="alert-empty">No elevated-volatility names right now.</div>}
           </div>
           <div className="card">
-            <CardTitle icon="fa-diagram-project" tag={<SampleTag />}>Correlated Assets</CardTitle>
-            <div className="chip-row">{SAMPLE_CORRELATED.map((item) => <span className="chip" key={item.label}>{item.label} {item.pct > 0 ? '+' : ''}{item.pct}%</span>)}</div>
+            <CardTitle icon="fa-diagram-project" tag={correlated.length ? <span className="muted" title={correlations.data?.data.window}>1Y daily returns</span> : undefined}>Correlated Assets</CardTitle>
+            {correlated.length ? <div className="chip-row">{correlated.map((item) => <span className="chip" key={item.label} title={`${item.kind} · ${item.samples} days`}>{item.label} {item.pct > 0 ? '+' : ''}{item.pct}%</span>)}</div> : <div className="muted">{correlations.loading ? 'Computing correlations...' : correlations.data?.data.reason ?? correlations.error ?? 'No correlation data.'}</div>}
           </div>
         </div>
 
@@ -196,10 +199,10 @@ export function ResearchPage() {
             ) : <Loading>Needs about 45 trading days of history.</Loading>}
           </div>
           <div className="card">
-            <CardTitle icon="fa-memory" tag={<SampleTag detail="Recall rate has no backend source. Success rate uses the live scorecard once it has enough scored forecasts." />}>AI Market Memory</CardTitle>
+            <CardTitle icon="fa-memory">AI Market Memory</CardTitle>
             <div className="stat-grid">
-              <div className="stat"><span className="stat-label">Recall Rate</span><strong className="stat-value">87.4%</strong></div>
-              <div className="stat"><span className="stat-label">Success Rate (80% range)</span><strong className="stat-value">{hitRate === undefined ? '81.2%' : formatRate(hitRate)}</strong></div>
+              <div className="stat"><span className="stat-label">Forecasts scored</span><strong className="stat-value">{scoredCount ?? '--'}</strong></div>
+              <div className="stat"><span className="stat-label">Success Rate (80% range)</span><strong className="stat-value">{hitRate === undefined ? 'Pending' : formatRate(hitRate)}</strong></div>
             </div>
           </div>
         </div>

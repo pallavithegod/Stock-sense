@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { Bar, RegimeBadge, SampleTag } from './ui'
-import { SAMPLE_FUNDAMENTALS } from '../data/samples'
+import { Bar, RegimeBadge } from './ui'
+import { useFundamentalsQuery } from '../data/useMarket'
 import { useIntel, useSymbolData } from '../data/useIntel'
 import { useSelection } from '../state/SelectionContext'
 import { cx, formatNumber, formatPercent } from '../utils/format'
@@ -22,6 +22,10 @@ export function StockAnalysisModal({ symbol }: { symbol: string }) {
   const { closeAnalysis, navigate, setFocusSymbol, watchlist, toggleWatch } = useSelection()
   const intel = useIntel()
   const data = useSymbolData(symbol)
+  const fundamentalsQuery = useFundamentalsQuery(symbol)
+  const fundamentals = fundamentalsQuery.data?.data
+  const fundamentalsOk = fundamentals?.status === 'ok'
+  const fund = (value: number | null | undefined, digits = 2) => (value === null || value === undefined ? '--' : value.toFixed(digits))
   const closeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -131,12 +135,14 @@ export function StockAnalysisModal({ symbol }: { symbol: string }) {
                 <dt>MACD</dt><dd>{macdValue ? macdValue.macd.toFixed(2) : '--'}</dd>
                 <dt>Signal line</dt><dd>{macdValue ? macdValue.signal.toFixed(2) : '--'}</dd>
               </dl>
-              <h4 style={{ marginTop: 12 }}>Fundamentals <SampleTag detail="No fundamentals endpoint yet." /></h4>
-              <dl className="kv">
-                <dt>P/E ratio</dt><dd>{SAMPLE_FUNDAMENTALS.pe}</dd>
-                <dt>EPS</dt><dd>₹{SAMPLE_FUNDAMENTALS.eps}</dd>
-                <dt>Market cap</dt><dd>{SAMPLE_FUNDAMENTALS.marketCap}</dd>
-              </dl>
+              <h4 style={{ marginTop: 12 }}>Fundamentals {fundamentalsQuery.loading ? <span className="muted">loading...</span> : null}</h4>
+              {fundamentalsOk ? (
+                <dl className="kv">
+                  <dt>P/E ratio</dt><dd>{fund(fundamentals?.pe)}</dd>
+                  <dt>EPS</dt><dd>{fundamentals?.eps === null || fundamentals?.eps === undefined ? '--' : `₹${fund(fundamentals.eps)}`}</dd>
+                  <dt>Market cap</dt><dd>{fundamentals?.market_cap_label ?? '--'}</dd>
+                </dl>
+              ) : fundamentalsQuery.loading ? null : <div className="muted">{fundamentals?.reason ?? fundamentalsQuery.error ?? 'Fundamentals are unavailable right now.'}</div>}
             </section>
           </div>
 

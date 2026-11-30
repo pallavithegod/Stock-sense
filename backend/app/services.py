@@ -53,3 +53,6 @@ class AppServices:
     system_cache: dict[str, Any] = field(default_factory=dict)
     worker_status: Any | None = None
     volatility: Any | None = None
+    overview: Any | None = None
+    insights: Any | None = None
+    alerts: Any | None = None

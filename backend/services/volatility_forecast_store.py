@@ -96,3 +96,15 @@ class SupabaseVolatilityForecastStore:
             "scored forecast read",
             max_rows=limit,
         )
+
+    def read_since(self, since_date: str, *, limit: int = MAX_READ_ROWS) -> list[dict[str, Any]]:
+        """Forecast level and scoring columns from ``since_date`` on, newest first (for history charts)."""
+        return self._get(
+            {
+                "select": "symbol,as_of_date,horizon_days,vol_forecast,realized_vol,target_date,inside_80,inside_90,scored_at",
+                "as_of_date": f"gte.{since_date}",
+                "order": "as_of_date.desc",
+            },
+            "forecast history window read",
+            max_rows=limit,
+        )

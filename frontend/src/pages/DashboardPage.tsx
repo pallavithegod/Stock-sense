@@ -3,15 +3,16 @@ import { ChartCanvas } from '../components/ChartCanvas'
 import { cssVar } from '../data/charts'
 import { CardTitle, LiveTag, RegimeBadge, SampleTag } from '../components/ui'
 import { dominantRegime, histogram, median, regimeMix } from '../data/intel'
-import {
-  SAMPLE_BULLION,
-  SAMPLE_CRYPTO,
-  SAMPLE_FORECAST_VS_REALISED,
-  SAMPLE_FX,
-  SAMPLE_RATES,
-  SAMPLE_SCENARIOS,
-} from '../data/samples'
 import { useIntel } from '../data/useIntel'
+import {
+  useCommoditiesQuery,
+  useCryptoQuery,
+  useFxQuery,
+  useRatesQuery,
+  useScenarioStressQuery,
+  useScenariosQuery,
+  useScorecardHistoryQuery,
+} from '../data/useMarket'
 import { useAuth } from '../auth/useAuth'
 import { useSelection } from '../state/SelectionContext'
 import { useTheme } from '../state/theme'
@@ -19,6 +20,36 @@ import { cx, deltaFromPercent, formatNumber, formatPercent, formatRate, formatSi
 import { ageLabel, articleSource, articleInsight, articleUrl, sentimentOf, sentimentScore } from '../utils/news'
 
 const cls = (value: number) => (value >= 0 ? 'chg-g' : 'chg-r')
+
+type FeedQuery = {
+  loading: boolean
+  error: string | null
+  refetch: () => void
+  data?: { data: { status: string; reason?: string; missing?: string[]; note?: string } }
+}
+
+/** Empty, loading and error row for a market card. Never shows placeholder numbers. */
+function FeedNote({ query, count, colSpan }: { query: FeedQuery; count: number; colSpan: number }) {
+  if (count) return null
+  const text = query.loading ? 'Loading...' : query.data?.data.reason ?? query.error ?? 'No data right now.'
+  return (
+    <tr>
+      <td className="table-note" colSpan={colSpan}>
+        {text}
+        {!query.loading ? <> <button className="btn btn--xs" onClick={query.refetch} type="button">Retry</button></> : null}
+      </td>
+    </tr>
+  )
+}
+
+/** Live badge for a feed, or a Delayed badge when the server is serving its last good snapshot. */
+function feedTag(query: FeedQuery, count: number) {
+  if (!count) return undefined
+  const payload = query.data?.data
+  if (payload?.status === 'stale') return <span className="meta-badge" title="The data provider is not answering. This is the last good snapshot.">Delayed</span>
+  const missing = payload?.missing?.length ? ` Not returned: ${payload.missing.join(', ')}.` : ''
+  return <LiveTag detail={`Live from the market data provider.${missing}${payload?.note ? ` ${payload.note}` : ''}`} />
+}
 
 function heatCells(score: number) {
   // Four cells: red, orange, yellow, green. The cell matching the score is lit.
@@ -35,9 +66,24 @@ export function DashboardPage() {
   const { rows, indices } = intel
   const theme = useTheme()
   const [predTab, setPredTab] = useState<'monthly' | 'weekly'>('monthly')
-  const [scenarioIds, setScenarioIds] = useState(SAMPLE_SCENARIOS.map((item) => item.id))
-  const [activeScenario, setActiveScenario] = useState(SAMPLE_SCENARIOS[0].id)
+  const [hiddenScenarios, setHiddenScenarios] = useState<string[]>([])
+  const [chosenScenario, setChosenScenario] = useState('')
   const [alertIndex, setAlertIndex] = useState(0)
+  const fx = useFxQuery()
+  const commodities = useCommoditiesQuery()
+  const crypto = useCryptoQuery()
+  const rates = useRatesQuery()
+  const history = useScorecardHistoryQuery(predTab === 'monthly' ? 'month' : 'week')
+  const scenarios = useScenariosQuery()
+  const scenarioDefs = useMemo(() => scenarios.data?.data.scenarios ?? [], [scenarios.data])
+  const scenarioList = scenarioDefs.filter((item) => !hiddenScenarios.includes(item.id))
+  const activeScenario = scenarioList.some((item) => item.id === chosenScenario) ? chosenScenario : (scenarioList[0]?.id ?? '')
+  const stress = useScenarioStressQuery(activeScenario)
+  const fxItems = fx.data?.data.items ?? []
+  const commodityItems = commodities.data?.data.items ?? []
+  const cryptoItems = crypto.data?.data.items ?? []
+  const rateItems = rates.data?.data.items ?? []
+  const historyPoints = useMemo(() => history.data?.data.points ?? [], [history.data])
 
   const liveMix = useMemo(() => regimeMix(rows), [rows])
   // Until forecasts load, draw a sample split so the half-circle is never empty.
@@ -59,8 +105,7 @@ export function DashboardPage() {
   const articles = intel.news.data?.data.articles ?? []
   const liveNews = articles.length > 0
   const news = liveNews ? articles.slice(0, 4) : []
-  const scenario = SAMPLE_SCENARIOS.find((item) => item.id === activeScenario)
-  const scenarioList = SAMPLE_SCENARIOS.filter((item) => scenarioIds.includes(item.id))
+  const stressed = stress.data?.data
   const spotlight = elevated.length ? elevated[alertIndex % elevated.length] : undefined
   const nifty = indices[0]
 
@@ -82,7 +127,11 @@ export function DashboardPage() {
 
   const predBuild = useCallback(
     (ctx: CanvasRenderingContext2D) => {
-      const d = SAMPLE_FORECAST_VS_REALISED[predTab]
+      const d = {
+        labels: historyPoints.map((point) => point.label),
+        forecast: historyPoints.map((point) => point.forecast_vol_pct),
+        realised: historyPoints.map((point) => point.realised_vol_pct),
+      }
       const fillA = ctx.createLinearGradient(0, 0, 0, 220)
       fillA.addColorStop(0, 'rgba(79,209,197,0.25)')
       fillA.addColorStop(1, 'rgba(79,209,197,0)')
@@ -110,14 +159,14 @@ export function DashboardPage() {
           },
           scales: {
             x: { grid: {}, ticks: { font: { size: 11 } } },
-            y: { min: 1.2, max: 2.1, grid: {}, ticks: { font: { size: 11 }, callback: (v: string | number) => `${Number(v).toFixed(1)}%` } },
+            y: { beginAtZero: true, grid: {}, ticks: { font: { size: 11 }, callback: (v: string | number) => `${Number(v).toFixed(1)}%` } },
           },
         },
       }
     },
     // The point ring colour comes from the theme, so rebuild when it changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [predTab, theme],
+    [historyPoints, theme],
   )
 
   const miniBars = bins.length ? bins : []
@@ -192,13 +241,19 @@ export function DashboardPage() {
       <div className="row-2">
         <div className="card card--prediction">
           <div className="prediction-header">
-            <CardTitle icon="fa-chart-area" tag={<SampleTag detail="Needs scored forecast history. The scorecard has too few scored forecasts so far." />}>Forecast vs Reality</CardTitle>
+            <CardTitle icon="fa-chart-area" tag={historyPoints.length ? <LiveTag detail="Average stored 5-day volatility forecast against the volatility that followed, per period." /> : undefined}>Forecast vs Reality</CardTitle>
             <div className="pred-controls">
               <button className={cx('pred-btn', predTab === 'monthly' && 'pred-btn--active')} onClick={() => setPredTab('monthly')} type="button">Monthly</button>
               <button className={cx('pred-btn', predTab === 'weekly' && 'pred-btn--active')} onClick={() => setPredTab('weekly')} type="button">Weekly</button>
             </div>
           </div>
-          <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={predBuild} label="Forecast versus realised volatility" /></div>
+          {historyPoints.length ? (
+            <div className="chart-container" style={{ height: 220 }}><ChartCanvas build={predBuild} label="Forecast versus realised volatility" /></div>
+          ) : (
+            <div className="empty-note" role="status">
+              {history.loading ? 'Loading scored forecasts...' : history.data?.data.reason ?? history.error ?? 'No forecast has been scored yet. Each forecast is scored once its 5 trading days have passed.'}
+            </div>
+          )}
         </div>
 
         <div className="card card--portfolio2">
@@ -294,21 +349,24 @@ export function DashboardPage() {
 
         <div className="card card--scenario">
           <div className="scenario-header">
-            <CardTitle color="#fb923c" icon="fa-flask" tag={<SampleTag detail="Multipliers are illustrative assumptions, not model output." />}>Scenario Lab</CardTitle>
+            <CardTitle color="#fb923c" icon="fa-flask" tag={<span className="meta-badge" title="The multipliers are stated assumptions applied to live stored forecasts. They are not estimated from past shocks.">Assumption</span>}>Scenario Lab</CardTitle>
           </div>
           <p className="scenario-desc">Stress the live median {intel.horizon}-day move under a macro shock.</p>
+          {!scenarioList.length ? <div className="empty-note" role="status">{scenarios.loading ? 'Loading scenarios...' : scenarios.error ?? 'No scenarios available.'}</div> : null}
           {scenarioList.map((item) => (
             <div className={cx('scenario-item', activeScenario === item.id && 'scenario-item--active')} key={item.id}>
               <div className="scenario-bar-icon"><i aria-hidden="true" className={`fa-solid ${item.icon}`} style={{ fontSize: 10, color: item.color }} /></div>
               <span className="scenario-name">{item.name}</span>
               <div className="scenario-actions">
-                <button aria-label={`Run ${item.name}`} className="sa-btn sa-btn--green" onClick={() => setActiveScenario(item.id)} type="button"><i aria-hidden="true" className="fa-solid fa-play" /></button>
-                <button aria-label={`Remove ${item.name}`} className="sa-btn sa-btn--red-hover" onClick={() => setScenarioIds((ids) => ids.filter((id) => id !== item.id))} type="button"><i aria-hidden="true" className="fa-solid fa-xmark" /></button>
+                <button aria-label={`Run ${item.name}`} className="sa-btn sa-btn--green" onClick={() => setChosenScenario(item.id)} type="button"><i aria-hidden="true" className="fa-solid fa-play" /></button>
+                <button aria-label={`Remove ${item.name}`} className="sa-btn sa-btn--red-hover" onClick={() => setHiddenScenarios((ids) => [...ids, item.id])} type="button"><i aria-hidden="true" className="fa-solid fa-xmark" /></button>
               </div>
             </div>
           ))}
-          {scenario && medianVol !== undefined && scenarioIds.includes(scenario.id) ? (
-            <p className="scenario-result">{scenario.name}: median move {medianVol.toFixed(2)}% → ±{(medianVol * scenario.multiplier).toFixed(2)}% (×{scenario.multiplier})</p>
+          {stressed?.scenario && stressed.median_base_vol_pct !== undefined && stressed.median_stressed_vol_pct !== undefined ? (
+            <p className="scenario-result">{stressed.scenario.name}: median move {stressed.median_base_vol_pct.toFixed(2)}% → ±{stressed.median_stressed_vol_pct.toFixed(2)}% (×{stressed.scenario.multiplier})</p>
+          ) : activeScenario && !stress.loading ? (
+            <p className="scenario-result">{stressed?.reason ?? stress.error ?? 'Forecasts are needed to run a scenario.'}</p>
           ) : null}
         </div>
       </div>
@@ -340,42 +398,59 @@ export function DashboardPage() {
         </div>
 
         <div className="card card--fx">
-          <CardTitle icon="fa-dollar-sign" tag={<SampleTag />}>Top FX Pairs</CardTitle>
+          <CardTitle icon="fa-dollar-sign" tag={feedTag(fx, fxItems.length)}>Top FX Pairs</CardTitle>
           <table className="data-table">
             <thead><tr><th>Pair</th><th>Move</th><th>Bias</th></tr></thead>
-            <tbody>{SAMPLE_FX.map((row) => (
-              <tr key={row.pair}><td className="sym sym-t">{row.pair}</td><td className={cls(row.move)}>{formatPercent(row.move)}<div className="sub-line">{formatNumber(row.rate)} ({formatSigned(deltaFromPercent(row.rate, row.move))})</div></td><td><span className={cx('sbadge', row.move > 0.05 ? 'sbadge-b' : row.move < -0.05 ? 'sbadge-s' : 'sbadge-h')}>{row.note.toUpperCase()}</span></td></tr>
-            ))}</tbody>
+            <tbody>
+              <FeedNote colSpan={3} count={fxItems.length} query={fx} />
+              {fxItems.map((row) => (
+                <tr key={row.pair}><td className="sym sym-t">{row.pair}</td><td className={cls(row.change_percent)}>{formatPercent(row.change_percent)}<div className="sub-line">{formatNumber(row.rate)} ({formatSigned(row.change)})</div></td><td><span className={cx('sbadge', row.bias === 'Firm' ? 'sbadge-b' : row.bias === 'Soft' ? 'sbadge-s' : 'sbadge-h')}>{row.bias.toUpperCase()}</span></td></tr>
+              ))}
+            </tbody>
           </table>
         </div>
 
         <div className="card card--bullion">
-          <CardTitle color="#f0c040" icon="fa-coins" tag={<SampleTag />}>Bullion &amp; Commodities</CardTitle>
+          <CardTitle color="#f0c040" icon="fa-coins" tag={feedTag(commodities, commodityItems.length)}>Bullion &amp; Commodities</CardTitle>
           <table className="data-table">
             <thead><tr><th>Asset</th><th>Price</th><th>Move %</th></tr></thead>
-            <tbody>{SAMPLE_BULLION.map((row) => (
-              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span><div className="sub-line">{formatSigned(deltaFromPercent(row.price, row.move))}</div></td></tr>
-            ))}</tbody>
+            <tbody>
+              <FeedNote colSpan={3} count={commodityItems.length} query={commodities} />
+              {commodityItems.map((row) => (
+                <tr key={row.name}><td className="sym" title={row.unit}>{row.name}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.change_percent)}>{formatPercent(row.change_percent)}</span><div className="sub-line">{formatSigned(row.change)}</div></td></tr>
+              ))}
+            </tbody>
           </table>
         </div>
 
         <div className="card card--rates">
-          <CardTitle color="#a78bfa" icon="fa-building-columns" tag={<SampleTag />}>Interest Rates</CardTitle>
+          <CardTitle color="#a78bfa" icon="fa-building-columns" tag={feedTag(rates, rateItems.length)}>Interest Rates</CardTitle>
           <table className="data-table">
-            <thead><tr><th>Central Bank</th><th>Rate</th><th>Trend</th></tr></thead>
-            <tbody>{SAMPLE_RATES.map((row) => (
-              <tr key={row.name}><td className="sym">{row.name}</td><td className="price-cell">{row.rate.toFixed(2)}%</td><td><span className={row.trend === 'Cut' ? 'chg-g' : row.trend === 'Hold' ? '' : 'chg-r'}>{row.trend}</span></td></tr>
-            ))}</tbody>
+            <thead><tr><th>Rate</th><th>Level</th><th>Trend</th></tr></thead>
+            <tbody>
+              <FeedNote colSpan={3} count={rateItems.length} query={rates} />
+              {rateItems.map((row) => (
+                <tr key={row.name}>
+                  <td className="sym" title={[row.detail, row.as_of ? `as of ${row.as_of}` : ''].filter(Boolean).join(' · ')}>{row.name}</td>
+                  <td className="price-cell">{row.rate.toFixed(2)}%</td>
+                  <td>{row.trend ? <span className={row.trend === 'Cut' ? 'chg-g' : row.trend === 'Hold' ? '' : 'chg-r'}>{row.trend}</span> : row.change_bp !== undefined ? <span className={row.change_bp <= 0 ? 'chg-g' : 'chg-r'}>{formatSigned(row.change_bp)} bp</span> : '--'}</td>
+                </tr>
+              ))}
+            </tbody>
           </table>
+          {rates.data?.data.note ? <p className="panel-note">{rates.data.data.note}</p> : null}
         </div>
 
         <div className="card card--crypto">
-          <CardTitle color="#f0c040" icon="fa-bitcoin-sign" tag={<SampleTag />}>Crypto Markets</CardTitle>
+          <CardTitle color="#f0c040" icon="fa-bitcoin-sign" tag={feedTag(crypto, cryptoItems.length)}>Crypto Markets</CardTitle>
           <table className="data-table">
             <thead><tr><th>Asset</th><th>Price</th><th>24h %</th></tr></thead>
-            <tbody>{SAMPLE_CRYPTO.map((row) => (
-              <tr key={row.symbol}><td className="sym sym-t">{row.symbol}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.move)}>{formatPercent(row.move)}</span><div className="sub-line">{formatSigned(deltaFromPercent(row.price, row.move))}</div></td></tr>
-            ))}</tbody>
+            <tbody>
+              <FeedNote colSpan={3} count={cryptoItems.length} query={crypto} />
+              {cryptoItems.map((row) => (
+                <tr key={row.symbol}><td className="sym sym-t">{row.symbol}</td><td className="price-cell">${formatNumber(row.price)}</td><td><span className={cls(row.change_percent)}>{formatPercent(row.change_percent)}</span><div className="sub-line">{formatSigned(row.change)}</div></td></tr>
+              ))}
+            </tbody>
           </table>
         </div>
 

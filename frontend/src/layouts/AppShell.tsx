@@ -3,10 +3,9 @@ import type { MouseEvent, ReactNode } from 'react'
 import { ChartCanvas } from '../components/ChartCanvas'
 import { sparkConfig } from '../data/charts'
 import { GlobalSearch } from '../components/GlobalSearch'
-import { SampleTag } from '../components/ui'
 import { median } from '../data/intel'
-import { SAMPLE_DIVERGENCE_SPARK, SAMPLE_INDEX_SPARK } from '../data/samples'
 import { useIntel } from '../data/useIntel'
+import { useSummaryHistoryQuery } from '../data/useMarket'
 import { useAuth } from '../auth/useAuth'
 import { invalidateQueries } from '../query/useQuery'
 import { appRoutes, labelForPage, pathForPage } from '../router/routes'
@@ -54,8 +53,11 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
   const elevated = intel.rows.filter((row) => row.regime === 'Elevated').length
   const syncPct = intel.forecasts.loading ? 35 : intel.forecastPayload?.status === 'ok' ? 100 : intel.forecastPayload ? 70 : 20
 
-  const indexSpark = useCallback(() => sparkConfig(SAMPLE_INDEX_SPARK, '#4ade80', 'rgba(74,222,128,0.2)'), [])
-  const divergenceSpark = useCallback(() => sparkConfig(SAMPLE_DIVERGENCE_SPARK, '#4fd1c5'), [])
+  const summary = useSummaryHistoryQuery()
+  const summaryPoints = useMemo(() => (summary.data?.data.points ?? []).slice(-30), [summary.data])
+  const hasTrend = summaryPoints.length >= 2
+  const indexSpark = useCallback(() => sparkConfig(summaryPoints.map((point) => point.median_annualized_vol_pct), '#4ade80', 'rgba(74,222,128,0.2)'), [summaryPoints])
+  const divergenceSpark = useCallback(() => sparkConfig(summaryPoints.map((point) => point.spread_pct), '#4fd1c5'), [summaryPoints])
 
   const clock = useMemo(
     () =>
@@ -147,10 +149,10 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
             <div className="sb-chart-badge">Vol Index</div>
             <div className="sb-chart-stats">
               <span className="sb-chart-pct">Annualised</span>
-              <SampleTag detail="The trend line is sample data. The level is the live median annualised volatility." />
+              {hasTrend ? null : <span className="muted" title="The trend line needs at least two days of stored forecasts.">building history</span>}
             </div>
           </div>
-          <div className="sb-chart-wrap"><ChartCanvas build={indexSpark} label="Volatility index trend" /></div>
+          <div className="sb-chart-wrap">{hasTrend ? <ChartCanvas build={indexSpark} label="Volatility index trend" /> : null}</div>
           <div className="sb-chart-footer">
             <span className="sb-chart-price">{medianAnn === undefined ? '--' : `${medianAnn.toFixed(1)}%`}</span>
             <div className="sb-chart-tags">
@@ -195,8 +197,8 @@ export function AppShell({ activePage, children, onPageChange }: { activePage: A
           </div>
           <div className="sb-section-row">
             <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-code-branch" style={{ fontSize: 10, color: '#4fd1c5' }} /></div>
-            <span className="sb-section-label">Trend Divergence</span>
-            <div className="spark-box"><ChartCanvas build={divergenceSpark} label="Trend divergence" /></div>
+            <span className="sb-section-label" title="Spread between the calmer and the more volatile quarter of tracked stocks">Trend Divergence</span>
+            {hasTrend ? <div className="spark-box"><ChartCanvas build={divergenceSpark} label="Trend divergence" /></div> : <span className="muted">--</span>}
           </div>
           <div className="sb-section-row">
             <div className="sb-row-icon-colored"><i aria-hidden="true" className="fa-solid fa-clock" style={{ fontSize: 10, color: '#a78bfa' }} /></div>
